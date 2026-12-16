@@ -1,0 +1,816 @@
+import { sendCacheAction, routePath } from './core/channel'
+import type { CacheAction, CacheInfo } from './core/channel'
+import { scheduleIdle, getStorageEstimate } from './core/events'
+import { parseDuration } from './core/interval'
+import {
+  observe,
+  followRegistration,
+  connectAutomatic,
+} from './core/registration'
+import { getAutoState, bindUpdates } from './core/updates'
+import type { UpdateSettings } from './core/updates'
+import type { UpdateOptions } from './types'
+
+/**
+ * Network, installation, and update status for the current page.
+ */
+export interface OfflineState {
+  /**
+   * Network connectivity as reported by the browser.
+   */
+  isOnline: boolean
+  /**
+   * Whether the current version is active and all initial assets are cached.
+   */
+  isOfflineReady: boolean
+  /**
+   * Whether a new version is installed and waiting for activation.
+   */
+  isUpdateAvailable: boolean
+  /**
+   * Error from registration, installation, or an update check.
+   */
+  error: unknown
+  /**
+   * Whether the browser is installing or activating a new version.
+   */
+  isUpdating: boolean
+  /**
+   * Whether this page has unsaved changes or another page blocked the last
+   * activation request.
+   */
+  isUpdateBlocked: boolean
+  /**
+   * Cache size in bytes as of the last query.
+   */
+  cacheSize: number
+  /**
+   * Digest of the active version. Empty until the first query completes.
+   */
+  version: string
+}
+
+/**
+ * Subscribers for the lifetime of this page.
+ */
+const subscribers = new Set<(state: Readonly<OfflineState>) => void>()
+
+/**
+ * Stop waiting for external registration when the last subscriber leaves.
+ */
+let following: AbortController | undefined
+
+/**
+ * The page tracks one registration at a time and removes old listeners when it
+ * changes.
+ */
+let registration: ServiceWorkerRegistration | undefined
+
+/**
+ * Initial snapshot shared by server rendering and browser hydration.
+ */
+export const initialOfflineState: Readonly<OfflineState> = Object.freeze({
+  isOnline: false,
+  isOfflineReady: false,
+  isUpdateAvailable: false,
+  error: null,
+  isUpdating: false,
+  isUpdateBlocked: false,
+  cacheSize: 0,
+  version: '',
+})
+
+/**
+ * Read-only state snapshot for the current page.
+ */
+let state: OfflineState = {
+  ...initialOfflineState,
+  isOnline: typeof window === 'undefined' ? false : window.navigator.onLine,
+}
+
+/**
+ * Controller for removing listeners and timers tied to the current registration.
+ */
+let controller: AbortController | undefined
+
+/**
+ * One-time activation settings shared with the registration's reload listener.
+ */
+let updates: UpdateSettings = { checkInterval: 0 }
+
+/**
+ * @param error - Error from the last operation. Cleared on success.
+ */
+function refresh(error: unknown = null) {
+  const next: OfflineState = {
+    ...cacheState(registration?.active),
+    ...updateState(registration),
+    isOnline: navigator.onLine,
+    error,
+  }
+
+  if (
+    Object.entries(next).every(([key, value]) =>
+      Object.is(Reflect.get(state, key), value),
+    )
+  ) {
+    return
+  }
+
+  state = Object.freeze(next)
+  window.dispatchEvent(
+    new CustomEvent('offline:statechange', { detail: state }),
+  )
+
+  for (const listener of subscribers) {
+    listener(state)
+  }
+}
+
+/**
+ * @returns The state snapshot after the most recent event.
+ * @example
+ * ```typescript
+ * import { getOfflineState } from 'unplugin-offline/client'
+ * const ready = getOfflineState().isOfflineReady
+ * ```
+ */
+export function getOfflineState(): Readonly<OfflineState> {
+  return state
+}
+
+/**
+ * @param listener - Receives the current state immediately and subsequent
+ *   network or registration changes.
+ * @returns A function that unsubscribes the listener.
+ * @example
+ * ```typescript
+ * import { subscribeOffline } from 'unplugin-offline/client'
+ * const stop = subscribeOffline(state => console.log(state.isOnline))
+ * stop()
+ * ```
+ */
+export function subscribeOffline(
+  listener: (state: Readonly<OfflineState>) => void,
+) {
+  listener(state)
+
+  if (typeof window === 'undefined') {
+    return () => false
+  }
+
+  if (!subscribers.size) {
+    following =
+      !registration && !getAutoState() && 'serviceWorker' in navigator
+        ? followRegistration(current => {
+            if (!registration) {
+              attach(current)
+            }
+          }, refresh)
+        : undefined
+  }
+
+  subscribers.add(listener)
+
+  return () => {
+    const removed = subscribers.delete(listener)
+
+    if (!subscribers.size) {
+      following?.abort()
+    }
+
+    return removed
+  }
+}
+
+/**
+ * @returns `true` if the check started. Subscribers receive the installation
+ *   result.
+ * @example
+ * ```typescript
+ * import { checkForUpdate } from 'unplugin-offline/client'
+ * await checkForUpdate()
+ * ```
+ */
+export async function checkForUpdate() {
+  try {
+    const current = registration ?? (await activeRegistration())
+
+    if (!current) {
+      return false
+    }
+
+    await current.update()
+    refresh()
+
+    return true
+  } catch (err) {
+    refresh(err)
+
+    return false
+  }
+}
+
+/**
+ * @param options - `reload` overrides the registration's reload setting for
+ *   this activation on this page.
+ * @returns `true` if an activation request was sent to the waiting worker.
+ * @example
+ * ```typescript
+ * import { activateUpdate } from 'unplugin-offline/client'
+ * const requested = activateUpdate({ reload: false })
+ * ```
+ */
+export function activateUpdate(options: { reload?: boolean } = {}) {
+  const auto = getAutoState()
+
+  if (!registration && auto?.registration) {
+    attach(auto.registration)
+  }
+
+  const waiting = registration?.waiting
+
+  if (!waiting) {
+    return false
+  }
+
+  if (options.reload !== undefined) {
+    updates.activation = { worker: waiting, reload: options.reload }
+  }
+
+  waiting.postMessage('unplugin-offline:activate', [])
+
+  return true
+}
+
+/**
+ * @param current - Registration used by this page.
+ * @param settings - Manual update settings. Automatic registration keeps the
+ *   script's settings.
+ */
+function attach(current: ServiceWorkerRegistration, settings?: UpdateSettings) {
+  if (registration && registration.scope !== current.scope) {
+    releaseLock?.()
+    releaseLock = undefined
+    blocked = false
+  }
+
+  controller?.abort()
+  controller = new AbortController()
+  registration = current
+  const { signal } = controller
+
+  const bound = settings ? undefined : getAutoState()?.settings
+
+  updates = settings ?? bound ?? { checkInterval: 0 }
+
+  if (!bound) {
+    bindUpdates(current, updates, signal, refresh)
+  }
+
+  observe(current, signal, sync, {
+    fail: refresh,
+    block(value) {
+      blocked = value
+    },
+  })
+}
+
+/**
+ * @param url - Worker script URL, including the base path for subdirectory
+ *   deployments.
+ * @param options - Settings for update checks, notifications, and reloading
+ *   after activation.
+ * @returns The registration on success, or `undefined` outside a supported
+ *   browser.
+ * @example
+ * ```typescript
+ * import { registerOffline } from 'unplugin-offline/client'
+ * await registerOffline('/docs/sw.js', { checkInterval: '30m' })
+ * ```
+ */
+export async function registerOffline(
+  url = '/sw.js',
+  options: Omit<UpdateOptions, 'strategy' | 'syncTabs'> = {},
+) {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return undefined
+  }
+
+  const ms = parseDuration(options.checkInterval, 'checkInterval')
+
+  try {
+    const current = await navigator.serviceWorker.register(url)
+
+    getAutoState()?.controller.abort()
+    attach(current, { ...options, checkInterval: ms })
+    scheduleIdle(current).catch(refresh)
+
+    return current
+  } catch (err) {
+    refresh(err)
+
+    throw err
+  }
+}
+
+export type { CacheInfo, DownloadProgress } from './core/channel'
+
+/**
+ * Worker that completed the most recent cache query.
+ */
+let inspectedWorker: ServiceWorker | undefined
+/**
+ * Share an in-flight query across repeated state events.
+ */
+let pendingWorker: ServiceWorker | undefined
+/**
+ * Most recent cache snapshot.
+ */
+let snapshot: CacheInfo | undefined
+/**
+ * Whether another tab blocked this activation.
+ */
+let blocked = false
+/**
+ * Prevent the same page from queuing duplicate activation requests.
+ */
+let retryWorker: ServiceWorker | undefined
+/**
+ * Callback that releases this page's shared edit lock.
+ */
+let releaseLock: (() => void) | undefined
+
+/**
+ * @param action - Operation to perform on the active version.
+ * @param route - Route path relative to the application root.
+ * @returns Cache information for the current registration.
+ */
+async function manage(action: CacheAction, route?: string) {
+  const current = registration ?? (await activeRegistration())
+
+  if (!current?.active) {
+    throw new Error('No active offline worker')
+  }
+
+  const worker = current.active
+  const path = route === undefined ? undefined : routePath(route, current.scope)
+  const info = await sendCacheAction(worker, action, path)
+
+  if (worker === registration?.active) {
+    inspectedWorker = worker
+    snapshot = info
+
+    if (
+      state.version !== info.version ||
+      state.cacheSize !== info.cacheSize ||
+      state.isOfflineReady !== info.ready
+    ) {
+      refresh()
+    }
+  }
+
+  return info
+}
+
+/**
+ * @returns Cache size, files, and hit count for the active version.
+ * @example
+ * ```typescript
+ * import { getCacheInfo } from 'unplugin-offline/client'
+ * console.log((await getCacheInfo()).files)
+ * ```
+ */
+export function getCacheInfo() {
+  return manage('inspect')
+}
+
+/**
+ * @returns The snapshot after clearing the active version's precache and
+ *   runtime cache.
+ * @example
+ * ```typescript
+ * import { clearCache } from 'unplugin-offline/client'
+ * await clearCache()
+ * ```
+ */
+export function clearCache() {
+  return manage('clear')
+}
+
+/**
+ * @param route - App-relative route or snapshot path. Omit to restore the
+ *   initial precache.
+ * @returns Cache information after the download finishes.
+ * @example
+ * ```typescript
+ * import { downloadOffline } from 'unplugin-offline/client'
+ * await downloadOffline('settings')
+ * ```
+ */
+export function downloadOffline(route?: string) {
+  return manage('download', route)
+}
+
+/**
+ * Hold a shared lock within the registration scope until edits are saved or
+ * discarded.
+ * @param dirty - Whether the current tab has unsaved changes.
+ * @returns A promise that resolves when the shared lock is acquired or
+ *   released.
+ * @example
+ * ```typescript
+ * import { setUpdateBlocked } from 'unplugin-offline/client'
+ * await setUpdateBlocked(true)
+ * await setUpdateBlocked(false)
+ * ```
+ */
+export async function setUpdateBlocked(dirty: boolean) {
+  const current = registration ?? (await activeRegistration())
+
+  if (!current || !('locks' in navigator)) {
+    throw new Error('Update protection requires a registration and Web Locks')
+  }
+
+  if (!dirty) {
+    releaseLock?.()
+    releaseLock = undefined
+
+    retryActivation()
+  } else if (!releaseLock) {
+    const scope = current.scope
+
+    await new Promise<void>((resolve, reject) => {
+      const held = new Promise<void>(unlock => {
+        releaseLock = unlock
+      })
+
+      navigator.locks
+        .request(`unplugin-offline:${scope}`, { mode: 'shared' }, () => {
+          resolve()
+
+          return held
+        })
+        .catch((err: unknown) => {
+          releaseLock = undefined
+          reject(err instanceof Error ? err : new Error(String(err)))
+        })
+    })
+  }
+
+  refresh()
+}
+
+/**
+ * Client actions shared across framework integrations.
+ */
+export const offlineActions = {
+  activateUpdate,
+  checkForUpdate,
+  clearCache,
+  downloadOffline,
+  downloadRoute,
+  removeRoute,
+  pauseDownload,
+  resumeDownload,
+  cancelDownload,
+  getDownloadProgress,
+  getStorageEstimate,
+  getCacheEntries,
+  getCacheInfo,
+  setUpdateBlocked,
+  /**
+   * Compatibility alias for `activateUpdate`.
+   */
+  update: activateUpdate,
+  /**
+   * Compatibility alias for `checkForUpdate`.
+   */
+  checkUpdate: checkForUpdate,
+  /**
+   * Compatibility alias for `getStorageEstimate`.
+   */
+  getCacheEstimate: getStorageEstimate,
+}
+
+/**
+ * @param active - Active worker after this state change.
+ * @returns Cache state for that worker.
+ */
+function cacheState(active: ServiceWorker | null | undefined) {
+  const info = inspectedWorker === active ? snapshot : undefined
+
+  return {
+    version: info?.version ?? '',
+    cacheSize: info?.cacheSize ?? 0,
+    isOfflineReady: active?.state === 'activated' && info?.ready === true,
+  }
+}
+
+/**
+ * @param current - Current service worker registration.
+ * @returns Update and edit protection status for the registration.
+ */
+function updateState(current: ServiceWorkerRegistration | undefined) {
+  return {
+    isUpdating:
+      Boolean(current?.installing) || current?.active?.state === 'activating',
+    isUpdateBlocked: blocked || Boolean(releaseLock),
+    isUpdateAvailable:
+      current?.waiting?.state === 'installed' && Boolean(current.active),
+  }
+}
+
+/**
+ * Refresh the cache snapshot on controller changes and merge duplicate
+ * activation notifications.
+ */
+function sync() {
+  retryActivation()
+  refresh()
+  const worker = registration?.active
+
+  if (
+    worker?.state === 'activated' &&
+    worker !== inspectedWorker &&
+    worker !== pendingWorker
+  ) {
+    pendingWorker = worker
+    getCacheInfo()
+      .catch(refresh)
+      .finally(() => {
+        pendingWorker = undefined
+      })
+  }
+}
+
+/**
+ * @returns The registration created by the injected script, even without a
+ *   state subscription.
+ */
+async function activeRegistration() {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return undefined
+  }
+
+  const current = await (getAutoState()?.pending ??
+    navigator.serviceWorker.getRegistration())
+
+  if (
+    current &&
+    !registration &&
+    (current.active || current === getAutoState()?.registration)
+  ) {
+    attach(current)
+  }
+
+  return registration
+}
+
+export {
+  onCacheError,
+  onQuotaExceeded,
+  onCacheHit,
+  onCacheMiss,
+  onDownloadProgress,
+} from './core/events'
+
+/**
+ * @param key - State field to watch.
+ * @param listener - Runs if the field is initially true and whenever it becomes
+ *   true.
+ * @returns A function that unsubscribes the listener.
+ */
+function onState(
+  key: 'isOfflineReady' | 'isUpdateAvailable' | 'isUpdateBlocked',
+  listener: (state: Readonly<OfflineState>) => void,
+) {
+  let previous = false
+
+  return subscribeOffline(current => {
+    const notify = current[key] && !previous
+
+    previous = current[key]
+
+    if (notify) {
+      listener(current)
+    }
+  })
+}
+
+/**
+ * @param listener - Runs when all initial precache entries are ready.
+ * @returns A function that unsubscribes the listener.
+ * @example
+ * ```typescript
+ * import { onOfflineReady } from 'unplugin-offline/client'
+ * const stop = onOfflineReady(state => console.log(state.version))
+ * ```
+ */
+export function onOfflineReady(
+  listener: (state: Readonly<OfflineState>) => void,
+) {
+  return onState('isOfflineReady', listener)
+}
+/**
+ * @param listener - Runs when an update is waiting for activation.
+ * @returns A function that unsubscribes the listener.
+ * @example
+ * ```typescript
+ * import { onUpdateAvailable } from 'unplugin-offline/client'
+ * const stop = onUpdateAvailable(state => console.log(state.version))
+ * ```
+ */
+export function onUpdateAvailable(
+  listener: (state: Readonly<OfflineState>) => void,
+) {
+  return onState('isUpdateAvailable', listener)
+}
+/**
+ * @param listener - Runs when an edit lock blocks activation.
+ * @returns A function that unsubscribes the listener.
+ * @example
+ * ```typescript
+ * import { onUpdateBlocked } from 'unplugin-offline/client'
+ * const stop = onUpdateBlocked(state => console.log(state.version))
+ * ```
+ */
+export function onUpdateBlocked(
+  listener: (state: Readonly<OfflineState>) => void,
+) {
+  return onState('isUpdateBlocked', listener)
+}
+/**
+ * @param route - Route path relative to the application root.
+ * @returns The cache snapshot after downloading the route.
+ * @example
+ * ```typescript
+ * import { downloadRoute } from 'unplugin-offline/client'
+ * await downloadRoute('settings')
+ * ```
+ */
+export function downloadRoute(route: string) {
+  return downloadOffline(route)
+}
+/**
+ * @param route - Route path relative to the application root.
+ * @returns The cache snapshot after removing files used only by this route.
+ * @example
+ * ```typescript
+ * import { removeRoute } from 'unplugin-offline/client'
+ * await removeRoute('settings')
+ * ```
+ */
+export function removeRoute(route: string) {
+  return manage('remove', route)
+}
+/**
+ * @returns The cache snapshot after pausing the current batch.
+ * @example
+ * ```typescript
+ * import { pauseDownload } from 'unplugin-offline/client'
+ * await pauseDownload()
+ * ```
+ */
+export function pauseDownload() {
+  return manage('pause')
+}
+/**
+ * @param route - App-relative route. Omit to use the worker's last recorded
+ *   batch.
+ * @returns The cache snapshot after resuming the download and reusing completed
+ *   files.
+ * @example
+ * ```typescript
+ * import { resumeDownload } from 'unplugin-offline/client'
+ * await resumeDownload('settings')
+ * ```
+ */
+export function resumeDownload(route?: string) {
+  return manage('resume', route)
+}
+/**
+ * @returns The cache snapshot after canceling the batch and retaining verified
+ *   files.
+ * @example
+ * ```typescript
+ * import { cancelDownload } from 'unplugin-offline/client'
+ * await cancelDownload()
+ * ```
+ */
+export function cancelDownload() {
+  return manage('cancel')
+}
+/**
+ * @returns Cached files and their sizes in bytes for the current version.
+ * @example
+ * ```typescript
+ * import { getCacheEntries } from 'unplugin-offline/client'
+ * console.log(await getCacheEntries())
+ * ```
+ */
+export async function getCacheEntries() {
+  return (await getCacheInfo()).files
+}
+/**
+ * @returns Progress for the current or last batch, which may be unavailable
+ *   after a worker restart.
+ * @example
+ * ```typescript
+ * import { getDownloadProgress } from 'unplugin-offline/client'
+ * console.log(await getDownloadProgress())
+ * ```
+ */
+export async function getDownloadProgress() {
+  const current = registration ?? (await activeRegistration())
+
+  if (!current?.active) {
+    throw new Error('No active offline worker')
+  }
+
+  return (await sendCacheAction(current.active, 'progress')).progress
+}
+
+export { getStorageEstimate, getStorageEstimate as getCacheEstimate }
+
+/**
+ * @returns The result of unregistering the worker. Files stay cached and
+ *   controlled pages switch on navigation.
+ * @example
+ * ```typescript
+ * import { unregisterOffline } from 'unplugin-offline/client'
+ * await unregisterOffline()
+ * ```
+ */
+export async function unregisterOffline() {
+  const current = registration ?? (await activeRegistration())
+
+  if (!current || !(await current.unregister())) {
+    return false
+  }
+
+  controller?.abort()
+  releaseLock?.()
+  releaseLock = undefined
+  getAutoState()?.controller.abort()
+  Reflect.deleteProperty(window, 'unpluginOffline')
+  registration = undefined
+  inspectedWorker = undefined
+  snapshot = undefined
+  retryWorker = undefined
+  blocked = false
+  refresh()
+
+  return true
+}
+
+/**
+ * @returns The result of unregistering after clearing the app's caches, or
+ *   `false` if no registration exists.
+ * @example
+ * ```typescript
+ * import { resetOffline } from 'unplugin-offline/client'
+ * await resetOffline()
+ * ```
+ */
+export async function resetOffline() {
+  if (!(registration ?? (await activeRegistration()))?.active) {
+    return false
+  }
+
+  await clearCache()
+
+  return unregisterOffline()
+}
+
+/**
+ * Retry activation after installation if an edit lock blocked the request.
+ */
+function retryActivation() {
+  const waiting = registration?.waiting
+
+  // If automatic updates encounter a lock during installation, queue activation
+  // once the worker is waiting so the install event can finish.
+  if (blocked && waiting?.state === 'installed' && retryWorker !== waiting) {
+    retryWorker = waiting
+    waiting.postMessage('unplugin-offline:activate', [])
+  }
+
+  if (!waiting && !registration?.installing) {
+    retryWorker = undefined
+    blocked = false
+  }
+}
+
+if (typeof window !== 'undefined') {
+  // Track connectivity independently of registration and subscriptions. Keep
+  // the last installation error while offline.
+  const network = () => refresh(state.error)
+
+  window.addEventListener('online', network)
+  window.addEventListener('offline', network)
+
+  if ('serviceWorker' in navigator) {
+    connectAutomatic(() => registration, attach, refresh)
+  }
+}

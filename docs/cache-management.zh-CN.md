@@ -1,0 +1,75 @@
+# 缓存管理和多标签页更新
+
+[English](./cache-management.md) · **简体中文** · [文档目录](./README.zh-CN.md)
+
+```ts
+import {
+  activateUpdate,
+  clearCache,
+  downloadOffline,
+  getCacheInfo,
+  registerOffline,
+  setUpdateBlocked,
+} from 'unplugin-offline/client'
+
+await registerOffline('/docs/sw.js')
+await navigator.serviceWorker.ready
+const { files, cacheSize, routes, hits, version } = await getCacheInfo()
+await downloadOffline('settings')
+
+// 由应用在表单首次修改时标记，在保存或放弃编辑时解除。
+await setUpdateBlocked(true)
+// 保存成功后
+await setUpdateBlocked(false)
+
+// 手动更新模式下，在用户确认后请求激活。
+activateUpdate()
+
+// 在用户选择清除缓存后执行。恢复首次安装清单需要联网。
+async function resetCache() {
+  await clearCache()
+  await downloadOffline()
+}
+```
+
+`getCacheInfo()` 返回当前活动版本的资源列表、字节数、路由、版本和工作线程本次启动以来的命中次数。`clearCache()` 清除当前应用活动版本的预缓存、按需下载、运行时缓存及关联历史缓存，保留注册及其他应用的缓存。清空后 `isOfflineReady` 变为 `false`。
+
+`update.syncTabs` 默认开启。支持 Web Locks 的浏览器中，任一标签页持有编辑锁时，自动激活和手动激活都会延后。各页面通过注册事件同步等待和激活状态。激活被阻止后，`isUpdateBlocked` 为 `true`。最后一个编辑锁释放后，已请求的激活自动继续。没有 Web Locks 时，`setUpdateBlocked` 返回拒绝的 Promise，建议使用默认的手动更新策略。默认由应用决定何时刷新页面。
+
+## 下载控制和事件
+
+```ts
+import {
+  downloadRoute,
+  getDownloadProgress,
+  onDownloadProgress,
+  pauseDownload,
+  removeRoute,
+  resumeDownload,
+} from 'unplugin-offline/client'
+
+const stop = onDownloadProgress(({ route, status, completed, total }) => {
+  console.log(route, status, completed, total)
+})
+const task = downloadRoute('guide')
+// 用户点击暂停按钮时调用 pauseDownload()。
+document
+  .querySelector('#pause')
+  ?.addEventListener('click', () => pauseDownload())
+await task
+if ((await getDownloadProgress())?.status === 'paused') {
+  await resumeDownload('guide')
+}
+stop()
+// 用户删除本地章节时调用。
+await removeRoute('guide')
+```
+
+- 下载按批次排队。每次下载返回该批次结束时的进度。`getDownloadProgress()` 只读取当前或最近一次批次的进度。`pauseDownload()` 和 `cancelDownload()` 中止当前批次，已完成的文件保留。原下载 Promise 返回含 `progress` 的快照，状态为 `paused` 或 `cancelled`。恢复时逐文件校验并复用已有副本。工作线程重启后，请向 `resumeDownload(route)` 明确传入路由。
+- `removeRoute(route)` 保留首次安装文件和其他已完整下载路由依赖的文件。`getCacheEntries()` 返回当前版本的文件列表。`getStorageEstimate()` 返回浏览器对整个源的用量和配额估算，单位为字节。客户端仍导出兼容别名 `getCacheEstimate()`。
+- `unregisterOffline()` 注销注册并保留缓存。`resetOffline()` 先清理缓存再注销。再次打开带有自动注册脚本的页面时会重新安装。
+- `onOfflineReady`、`onUpdateAvailable`、`onUpdateBlocked` 在对应状态变为真时通知。`onCacheHit`、`onCacheMiss` 提供请求 URL。`onCacheError`、`onQuotaExceeded` 提供错误信息。所有订阅函数都返回取消订阅的函数。
+
+---
+
+[注册与更新](./client.zh-CN.md) · [路由与运行时缓存](./caching.zh-CN.md)

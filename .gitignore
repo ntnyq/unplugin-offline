@@ -1,0 +1,29 @@
+.DS_Store
+node_modules
+*.log*
+*.local
+.cache
+
+temp
+dist
+coverage
+lib-cov
+
+*.tsbuildinfo
+
+**/.vitepress/cache
+**/.vitepress/temp
+
+# pnpm
+**/.pnpm-store/**
+
+# vitest
+.vitest/
+
+# playwright
+test-results/
+playwright-report/
+.playwright-cli/
+output/
+
+.artifacts/

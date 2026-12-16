@@ -1,0 +1,78 @@
+# CLI and Node.js API
+
+**English** · [简体中文](./cli-and-api.zh-CN.md) · [Documentation](./README.md)
+
+## CLI
+
+Run these commands after building your site. The directory defaults to `dist`.
+
+```sh
+pnpm exec unplugin-offline report dist --base /docs/ --json
+pnpm exec unplugin-offline generate dist --base /docs/ --max-total-size 10MB
+pnpm exec unplugin-offline check dist --base /docs/ --max-total-size 10MB
+```
+
+- `report` previews the manifest and checks budgets. Add `--json` to print the complete report to standard output.
+- `generate` updates the HTML and service worker in the output directory. Subsequent runs replace only registration scripts marked by this tool. Generation stops if it encounters a custom service worker or a report with the same filename but no generator marker. Move any unmarked reports from older versions out of the output directory before upgrading.
+- `check` recomputes the expected output with the same options. It checks for missing or stale files, registration issues, and budget violations. It exits with code 1 on failure. Use [`verify`](./verification.md) to test offline behavior in a browser.
+
+All four commands accept `--config offline.json`. Keep the file outside the output directory and use the same options as the plugin. The CLI validates field names, types, and nested options. Errors include the filename and field path. Command-line flags take precedence. Other flags include `--cache-name`, `--sw`, `--no-inject`, and `--max-file-size`.
+
+## Node.js API
+
+Preview the manifest with `reportOffline`, check the budget, and call `generateOffline` to write the files. Run `checkOffline` with the same options to validate the result. For assets already in memory, use `buildOffline` directly.
+
+```ts
+import {
+  buildOffline,
+  checkOffline,
+  generateOffline,
+  reportOffline,
+} from 'unplugin-offline/core'
+import type { Options } from 'unplugin-offline/core'
+
+const options: Options = {
+  base: '/docs/',
+  cacheName: 'docs',
+  navigateExclude: ['admin'],
+  precache: {
+    include: ['**/*.{html,js,css,svg,woff2}'],
+    exclude: ['admin/**'],
+    required: ['index.html'],
+    maxFileSize: '2MB',
+    maxTotalSize: '10MB',
+    maxEntries: 150,
+  },
+  update: { strategy: 'prompt', checkInterval: '30m' },
+  report: 'json',
+}
+
+const preview = await reportOffline('dist', options)
+if (preview.errors.length) {
+  throw new Error(preview.errors.join('\n'))
+}
+await generateOffline('dist', options)
+const { errors } = await checkOffline('dist', options)
+
+// For in-memory builds, merge the returned files into the asset map before publishing.
+const assets = new Map([['index.html', '<body>Home</body>']])
+const { files, report } = await buildOffline(assets)
+```
+
+`reportOffline` and `checkOffline` only read files. `generateOffline` and `buildOffline` throw if the manifest is empty, a required file is missing, or a budget is exceeded. The report lists the URL, SHA-256 digest, and byte count of each file, along with the total size, largest file, reasons for exclusions, and missing files.
+
+## Compare builds
+
+Save the JSON report from the previous release and pass it to `--previous` after the next build.
+
+```sh
+pnpm exec unplugin-offline report dist --json > previous.json
+# Run after the next build.
+pnpm exec unplugin-offline report dist --previous previous.json --json
+```
+
+The core API and plugins accept a `previousReport` object. You can also call `compareReports(previous, current, incremental)` directly. The result lists added, changed, and removed URLs. It estimates `downloadSize` and `reusedSize` in original file bytes, assuming a successful previous installation and an intact cache for the same app and scope. With incremental reuse disabled, the download includes the entire initial precache. The baseline report has no effect on the version identifier.
+
+---
+
+[Options and cache behavior](./configuration.md) · [Verify offline behavior](./verification.md)

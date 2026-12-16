@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run format:check
+      - run: pnpm run lint
+      - run: pnpm run typecheck
+
+  vite:
+    runs-on: ubuntu-latest
+    needs: [check]
+    strategy:
+      matrix:
+        vite: [5.4.21, 6.4.6, 7.3.8]
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm dlx vite@${{ matrix.vite }} build playground
+      - run: node dist/cli.mjs check playground/dist --base /demo/ --no-inject
+
+  test:
+    runs-on: ${{ matrix.os }}
+    needs: [check]
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [22.x, 24.x, 26.x]
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:unit
+      - name: Check Rollup 4 compatibility
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22.x'
+        run: |
+          pnpm add -Dw rollup@4.71.1
+          pnpm run typecheck
+          pnpm exec vitest run --project unit tests/unit/builds.test.ts -t Rollup
+      - if: matrix.os == 'ubuntu-latest' && matrix.node == '24.x'
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - if: matrix.os == 'ubuntu-latest' && matrix.node == '24.x'
+        run: pnpm run test:e2e
+      - if: matrix.os == 'ubuntu-latest' && matrix.node == '24.x'
+        run: >-
+          node dist/cli.mjs verify playground/dist --base /demo/ --browser all --route nested --click '#lazy' --selector 'text=动态模块已加载' --junit test-results/offline.xml --html test-results/offline.html --artifacts test-results
+      - if: always() && matrix.os == 'ubuntu-latest' && matrix.node == '24.x'
+        uses: actions/upload-artifact@v7
+        with:
+          name: offline-verification
+          path: test-results/
+          if-no-files-found: ignore

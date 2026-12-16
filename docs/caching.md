@@ -1,0 +1,148 @@
+# Routes and runtime caching
+
+**English** · [简体中文](./caching.zh-CN.md) · [Documentation](./README.md)
+
+Install the two optional parsers in your build project when using `precache.routes` to analyze HTML, CSS, or JavaScript dependencies. Basic precaching and runtime caching work without them.
+
+```sh
+pnpm add -D css-tree@^3.2.1 es-module-lexer@^3.0.6
+```
+
+Use `precache.include` for files the home page needs and group other assets by route. This configuration precaches the home page and shared styles during installation. The worker downloads the resources for `settings` and `guide` when the browser navigates to those routes.
+
+```ts
+import Offline from 'unplugin-offline/vite'
+
+const plugin = Offline({
+  base: '/docs/',
+  precache: {
+    include: ['index.html', 'assets/index-*.js', 'assets/*.css'],
+    routes: {
+      settings: ['assets/settings-*.js', 'images/settings/**'],
+      guide: ['guide/index.html', 'assets/guide-*.js'],
+    },
+  },
+  runtimeCaching: { strategy: 'network-first', maxEntries: 100, maxAge: '7d' },
+})
+```
+
+- `include` selects files for installation. It matches all non-hidden files by default. For on-demand downloads, narrow the list while keeping shared modules, styles, and fonts needed by the home page. Budgets and `required` apply to the initial precache manifest.
+- `routes` maps paths relative to the deployment directory to globs or regular expressions that match output files. Exclusions take precedence. Generation fails if a route matches no files. Explicitly include paths constructed at runtime.
+- When a controlled page navigates to a matching document, the worker downloads the rest of the route group in the background. For client-side routing, call `downloadOffline('settings')` and wait for it to finish before going offline. Each version has its own route cache. Download the routes again after a new version activates.
+- Runtime caching is off by default. `maxAge` accepts milliseconds or strings ending in `s`, `m`, `h`, or `d`. Entries expire relative to the last write. Cache reads, writes, and queries remove expired entries. When the cache exceeds `maxEntries`, the worker evicts the least recently used entries. Cache hits preserve the original expiration time. Both limits are optional.
+
+The plugin follows relative and root-relative imports in JS and MJS files, including dynamic imports with literal paths. It also follows scripts, inline modules, stylesheets, inline styles, responsive image candidates, video posters, and other media references in HTML. It resolves CSS `@import` and `url()` references recursively to collect local fonts and images.
+
+Vite, Rollup, Rolldown, and esbuild also provide chunk metadata. The generated worker retains the chunk relationships for each route so `check` and `report` can reconstruct the manifest from the output directory.
+
+## Additional URLs and dynamic pages
+
+```ts
+import Offline from 'unplugin-offline/vite'
+
+const plugin = Offline({
+  base: '/docs/',
+  precache: {
+    exclude: [/(^|\/)drafts\//i],
+    additional: [
+      'data.json?lang=zh',
+      { url: '/shared/catalog.json', revision: 'v2' },
+    ],
+  },
+  runtimeCaching: {
+    mode: 'assets',
+    navigations: true,
+    maxEntries: 50,
+    maxAge: '1d',
+  },
+  navigateExclude: ['account'],
+  rules: [
+    {
+      pattern: /^api\/public\//i,
+      destinations: [''],
+      strategy: 'network-first',
+    },
+  ],
+})
+```
+
+`precache.additional` fetches same-origin resources during installation. The two URLs above resolve to `/docs/data.json?lang=zh` and `/shared/catalog.json`. The build makes no network requests for these resources. Each URL counts toward `maxEntries`. If you specify `size`, the original byte count contributes to file and total size budgets, download progress, and incremental reports. If you omit it, reports count zero bytes. Call `getCacheInfo()` after installation to see the actual size. An explicit `size: 0` requires an empty response body.
+
+To calculate the integrity digest, use a local file whose contents match the deployed response body exactly.
+
+```ts
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+
+const data = await readFile('shared/catalog.json')
+const additional = [
+  {
+    url: '/shared/catalog.json',
+    size: data.byteLength,
+    integrity: `sha256-${createHash('sha256').update(data).digest('base64')}`,
+  },
+]
+```
+
+Installation requires a complete, cacheable HTTP 200 response. Downloads, reuse, and background updates all verify the declared size and SHA-256 digest. A mismatch blocks installation of the new version and leaves the active version running.
+
+With incremental reuse enabled, the worker attempts reuse only when both the URL and a nonempty revision match. If you omit `revision`, the worker uses `integrity` as the revision. If you omit both, each new installation fetches the resource again. If the local manifest already includes the URL, the build asset’s digest takes precedence.
+
+The plugins and Node.js API accept regular expressions for `include`, `exclude`, `priority`, `routes`, and `rules[].pattern`. Use globs in CLI JSON configuration.
+
+- `'assets'` covers in-scope scripts, stylesheets, images, fonts, audio, video, web app manifests, workers, and shared workers. Use `destinations` to override the default list. With runtime caching enabled, explicit `rules` can include other requests, such as the public API in the example.
+- `navigations: true` caches dynamic pages that users visit. Navigations outside the manifest try the network first by default. Offline, the worker looks up the full URL including the query string, then tries a precached page, a directory index, and the navigation fallback in order. Use `navigateExclude` to skip paths.
+- `runtimeCaching: 'same-origin'` includes pages and all same-origin GET requests from controlled pages by default, including endpoints outside the scope. To limit entries or age, use `{ mode: 'same-origin', maxEntries: 50, maxAge: '1d' }`. Caches are separate by app and version. Users switching accounts can still share a cache. Use `network-only` for private endpoints or match only public endpoints suitable for offline use.
+- The runtime cache stores complete HTTP 200 responses only. It skips redirects, `Cache-Control: no-store`, and `Vary: *`. `runtimeCaching.maxFileSize` limits the decoded size of each response. If the response exceeds the limit, the page still receives the network response.
+
+## Offline audio and video
+
+Enable `rangeRequests: true` to serve a single byte range from a fully cached resource. Supported forms include `Range: bytes=100-199`, `bytes=100-`, and `bytes=-100`. A hit returns HTTP 206 with `Accept-Ranges`, `Content-Range`, and `Content-Length`. An unsatisfiable range returns HTTP 416. The worker forwards multiple ranges, malformed ranges, and requests with `If-Range` to the server.
+
+Precache the media file or populate the runtime cache with a full GET request. Partial responses never populate the full-file cache. Serving a range requires reading the entire body, so set `precache.maxFileSize` and `runtimeCaching.maxFileSize` according to your media sizes.
+
+## Download order and request strategies
+
+```ts
+import Offline from 'unplugin-offline/vite'
+
+const plugin = Offline({
+  precache: {
+    include: ['index.html', 'assets/main-*', 'placeholder.svg'],
+    priority: ['index.html', 'assets/main-*.css'],
+    concurrency: 4,
+    routes: { guide: ['guide/index.html'] },
+    idleRoutes: ['guide'],
+  },
+  strategy: 'cache-first',
+  runtimeCaching: { maxEntries: 80, maxAge: '7d' },
+  networkTimeout: '3s',
+  rules: [
+    { pattern: 'live/**', strategy: 'network-only' },
+    { extensions: ['woff2'], strategy: 'cache-only' },
+    { destinations: ['image'], strategy: 'stale-while-revalidate' },
+    { pattern: 'news/**', strategy: 'network-first', networkTimeout: 1500 },
+  ],
+  fallbacks: { image: 'placeholder.svg' },
+})
+```
+
+- `priority` orders the initial precache. HTML, CSS, and JavaScript come first by default. `concurrency` defaults to 6 downloads per batch. When the browser reports data saver mode or a 2G connection, the worker downloads files serially and skips idle prefetching.
+- `idleRoutes` defaults to an empty list. Both the injected registration script and `registerOffline()` ask the worker to download configured routes in sequence when the page is idle. To ensure a route is ready before going offline, explicitly await `downloadRoute()`.
+- The first matching entry in `rules` wins. All specified path, extension, and destination conditions in a rule must match. `pattern` accepts a glob or regular expression relative to the deployment path. Same-origin paths outside the scope retain their leading slash. Matching ignores query strings. Omit the dot in `extensions`. `destinations` matches `Request.destination`, where an empty string matches ordinary `fetch()` requests.
+- `networkTimeout` accepts milliseconds or durations ending in `s`, `m`, or `h`. A rule can override the global timeout. Timeouts count as network failures. When no rule matches, precached pages, their directory indexes, and static assets use `strategy`, which defaults to `cache-first`. While a new version waits for activation, pages and scripts with unchanged filenames continue using the active version. Navigations outside the manifest default to `network-first`.
+- `fallbacks` maps request destinations to files in the initial precache. When the network and requested cache entry are unavailable, the worker tries the destination fallback, then the navigation fallback if applicable. It returns 503 when neither is available. `network-only` returns the network result or propagates the error directly.
+
+| Strategy                 | Request behavior                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `cache-first`            | Return a cache hit immediately. On a miss, try the network.                                                                           |
+| `network-first`          | Try the network, then read the cache on failure or timeout.                                                                           |
+| `stale-while-revalidate` | Return a cached response immediately and refresh it in the background. Manifest assets must still match the current version’s digest. |
+| `network-only`           | Bypass the worker’s cache and offline fallbacks.                                                                                      |
+| `cache-only`             | Use only cached responses and fallback files. A miss never triggers a network request.                                                |
+
+If a runtime write raises `QuotaExceededError`, the worker notifies the page, clears the runtime cache for the same app and scope, and retries once. It preserves the precache and historical versions. If the retry fails, the worker reports the error and still returns the network response to the page.
+
+---
+
+[Options and cache behavior](./configuration.md) · [Cache management and updates across tabs](./cache-management.md)

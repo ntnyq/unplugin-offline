@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <title>离线测试 · unplugin-offline</title>
+    <link rel="icon" href="/signal.svg" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img alt="" src="/signal.svg" width="36" height="36" />
+        <strong>unplugin-offline</strong>
+        <span id="network" role="status"></span>
+      </header>
+      <section class="hero">
+        <div>
+          <h1 id="ready" aria-live="polite">正在准备离线资源</h1>
+          <p>断开网络后刷新页面，再尝试加载动态模块。</p>
+          <div class="buttons">
+            <button id="lazy">加载动态模块</button>
+            <button id="check">检查更新</button>
+            <button id="activate" hidden>应用更新</button>
+          </div>
+          <output id="result"></output>
+        </div>
+        <svg
+          class="diagram"
+          viewBox="0 0 260 210"
+          fill="none"
+          aria-hidden="true"
+        >
+          <g stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+            <g id="layers">
+              <path
+                fill="#91b9ff"
+                d="M30 123l100-54 100 54v13l-100 54-100-54Z"
+              />
+              <path fill="#d1e3ff" d="M30 123l100-54 100 54-100 54Z" />
+              <path d="M130 177v13M145 175l12-6m7-4 12-6" />
+            </g>
+            <use href="#layers" y="-28" />
+            <use href="#layers" y="-56" />
+            <path
+              stroke-width="8"
+              stroke-linecap="round"
+              d="M92 68l28 15 48-28"
+            />
+            <path stroke-dasharray="3 4" d="M30 70v52m200-52v52M130 122v56" />
+          </g>
+        </svg>
+      </section>
+      <section class="files">
+        <div class="heading">
+          <h2>已缓存文件</h2>
+          <span id="count"></span>
+        </div>
+        <ul id="assets"></ul>
+        <footer>Service Worker <code id="worker"></code></footer>
+      </section>
+    </main>
+  </body>
+</html>

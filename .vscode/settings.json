@@ -1,0 +1,33 @@
+{
+  "oxc.enable": true,
+  "eslint.enable": false,
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "oxc.oxc-vscode",
+  "editor.codeActionsOnSave": {
+    "source.format.oxc": "explicit",
+    "source.fixAll.oxc": "explicit"
+  },
+  "js/ts.experimental.useTsgo": true,
+  "js/ts.tsdk.path": "node_modules/typescript",
+  "cSpell.words": [
+    "bumpp",
+    "changelogithub",
+    "codecov",
+    "esbuild",
+    "lcov",
+    "oxfmt",
+    "oxlint",
+    "pnpm",
+    "Rollup",
+    "rsbuild",
+    "rspack",
+    "tsdown",
+    "tsgo",
+    "tsgolint",
+    "unrs",
+    "vite",
+    "vitepress",
+    "vitest"
+  ],
+  "cSpell.allowCompoundWords": true
+}

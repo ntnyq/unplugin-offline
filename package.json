@@ -1,0 +1,207 @@
+{
+  "name": "unplugin-offline",
+  "version": "0.0.0",
+  "description": "Generate a native offline service worker from build assets or a static site directory",
+  "keywords": [
+    "esbuild",
+    "offline",
+    "precache",
+    "rolldown",
+    "rollup",
+    "rspack",
+    "service-worker",
+    "unplugin",
+    "vite",
+    "webpack"
+  ],
+  "homepage": "https://github.com/ntnyq/unplugin-offline#readme",
+  "bugs": {
+    "url": "https://github.com/ntnyq/unplugin-offline/issues"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "ntnyq",
+    "email": "ntnyq13@gmail.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ntnyq/unplugin-offline.git"
+  },
+  "bin": {
+    "unplugin-offline": "./dist/cli.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./core": {
+      "types": "./dist/core.d.mts",
+      "default": "./dist/core.mjs"
+    },
+    "./client": {
+      "types": "./dist/client.d.mts",
+      "default": "./dist/client.mjs"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.mts",
+      "default": "./dist/vite.mjs"
+    },
+    "./rollup": {
+      "types": "./dist/rollup.d.mts",
+      "default": "./dist/rollup.mjs"
+    },
+    "./rolldown": {
+      "types": "./dist/rolldown.d.mts",
+      "default": "./dist/rolldown.mjs"
+    },
+    "./esbuild": {
+      "types": "./dist/esbuild.d.mts",
+      "default": "./dist/esbuild.mjs"
+    },
+    "./rspack": {
+      "types": "./dist/rspack.d.mts",
+      "default": "./dist/rspack.mjs"
+    },
+    "./webpack": {
+      "types": "./dist/webpack.d.mts",
+      "default": "./dist/webpack.mjs"
+    },
+    "./rsbuild": {
+      "types": "./dist/rsbuild.d.mts",
+      "default": "./dist/rsbuild.mjs"
+    },
+    "./vue": {
+      "types": "./dist/vue.d.mts",
+      "default": "./dist/vue.mjs"
+    },
+    "./react": {
+      "types": "./dist/react.d.mts",
+      "default": "./dist/react.mjs"
+    },
+    "./nuxt": {
+      "types": "./dist/nuxt.d.mts",
+      "default": "./dist/nuxt.mjs"
+    },
+    "./astro": {
+      "types": "./dist/astro.d.mts",
+      "default": "./dist/astro.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint",
+    "play": "pnpm play:build && pnpm -C playground run preview",
+    "play:build": "pnpm build && pnpm -C playground run build",
+    "prepare": "husky",
+    "prepublishOnly": "pnpm run build",
+    "release": "run-s release:check release:version",
+    "release:check": "run-s format:check lint typecheck test",
+    "release:version": "bumpp",
+    "test": "pnpm play:build && vitest run",
+    "test:e2e": "pnpm play:build && vitest run --project e2e",
+    "test:unit": "pnpm build && vitest run --project unit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "parse5": "^8.1.1",
+    "picomatch": "^4.0.7",
+    "sirv": "^3.0.2",
+    "unplugin": "^3.8.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@ntnyq/linter-rules": "^0.1.0",
+    "@ntnyq/tsconfig": "^3.1.0",
+    "@nuxt/kit": "^4.7.1",
+    "@nuxt/schema": "^4.7.1",
+    "@rsbuild/core": "^2.3.10",
+    "@rspack/core": "^2.3.7",
+    "@types/css-tree": "^3.2.0",
+    "@types/node": "^26.6.12",
+    "@types/picomatch": "^4.0.3",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/devtools-kit": "^0.9.2",
+    "astro": "^7.5.2",
+    "bumpp": "^12.3.0",
+    "css-tree": "^3.2.1",
+    "es-module-lexer": "^3.0.6",
+    "esbuild": "^0.28.2",
+    "husky": "^9.1.7",
+    "nano-staged": "^1.0.2",
+    "npm-run-all2": "^9.1.0",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "playwright": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "rolldown": "^1.5.1",
+    "rollup": "^5.0.2",
+    "tsdown": "^0.23.10",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "vue": "^3.5.47",
+    "webpack": "^5.114.0"
+  },
+  "peerDependencies": {
+    "@nuxt/kit": "^4.0.0",
+    "@nuxt/schema": "^4.0.0",
+    "astro": ">=5",
+    "css-tree": "^3.2.1",
+    "es-module-lexer": "^3.0.6",
+    "playwright": ">=1.50",
+    "react": ">=18",
+    "vue": "^3.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@nuxt/kit": {
+      "optional": true
+    },
+    "astro": {
+      "optional": true
+    },
+    "playwright": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    },
+    "@nuxt/schema": {
+      "optional": true
+    },
+    "css-tree": {
+      "optional": true
+    },
+    "es-module-lexer": {
+      "optional": true
+    }
+  },
+  "nano-staged": {
+    "*.{js,ts,mjs,tsx}": "oxlint --fix --no-error-on-unmatched-pattern",
+    "*": "oxfmt --no-error-on-unmatched-pattern"
+  },
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

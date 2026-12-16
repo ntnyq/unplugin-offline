@@ -1,0 +1,78 @@
+# CLI 与 Node.js API
+
+[English](./cli-and-api.md) · **简体中文** · [文档目录](./README.zh-CN.md)
+
+## CLI
+
+将以下命令放在站点构建之后。省略目录时使用 `dist`。
+
+```sh
+pnpm exec unplugin-offline report dist --base /docs/ --json
+pnpm exec unplugin-offline generate dist --base /docs/ --max-total-size 10MB
+pnpm exec unplugin-offline check dist --base /docs/ --max-total-size 10MB
+```
+
+- `report` 预览清单和预算。使用 `--json` 向标准输出写入完整报告。
+- `generate` 更新发布目录中的 HTML 和 Service Worker。重复执行只替换带有本工具标记的注册脚本，遇到自定义 Service Worker 或缺少生成器标记的同名 JSON 报告时停止写入。升级前若保留了旧版生成的无标记报告，请先将其移出发布目录。
+- `check` 按相同配置重新计算预期产物，检查脚本缺失、内容过期、注册脚本和预算。失败时退出码为 1。使用 [`verify`](./verification.zh-CN.md) 进行浏览器断网验收。
+
+四个命令均支持 `--config offline.json`。配置文件使用与插件相同的选项，建议放在发布目录外。JSON 配置校验字段名、类型与嵌套选项，出错时显示文件名和字段路径。命令行参数优先，其他选项包括 `--cache-name`、`--sw`、`--no-inject` 和 `--max-file-size`。
+
+## Node.js API
+
+使用 `reportOffline` 预览发布目录的清单，确认预算后调用 `generateOffline` 写入文件，最后用相同的选项调用 `checkOffline`。如果构建产物仍在内存中，可直接使用 `buildOffline`。
+
+```ts
+import {
+  buildOffline,
+  checkOffline,
+  generateOffline,
+  reportOffline,
+} from 'unplugin-offline/core'
+import type { Options } from 'unplugin-offline/core'
+
+const options: Options = {
+  base: '/docs/',
+  cacheName: 'docs',
+  navigateExclude: ['admin'],
+  precache: {
+    include: ['**/*.{html,js,css,svg,woff2}'],
+    exclude: ['admin/**'],
+    required: ['index.html'],
+    maxFileSize: '2MB',
+    maxTotalSize: '10MB',
+    maxEntries: 150,
+  },
+  update: { strategy: 'prompt', checkInterval: '30m' },
+  report: 'json',
+}
+
+const preview = await reportOffline('dist', options)
+if (preview.errors.length) {
+  throw new Error(preview.errors.join('\n'))
+}
+await generateOffline('dist', options)
+const { errors } = await checkOffline('dist', options)
+
+// 也可以传入内存产物。将 files 合并到原始文件表后再发布。
+const assets = new Map([['index.html', '<body>Home</body>']])
+const { files, report } = await buildOffline(assets)
+```
+
+`reportOffline` 和 `checkOffline` 只读取文件。`generateOffline` 和 `buildOffline` 在清单为空、缺少必需文件或超出预算时抛出异常。报告包含每个文件的 URL、SHA-256 摘要、字节数、总容量、最大文件、排除原因及缺失项。
+
+## 构建版本对比
+
+保留上一次发布的 JSON 报告，在下一次构建完成后传入 `--previous`。
+
+```sh
+pnpm exec unplugin-offline report dist --json > previous.json
+# 下一次构建完成后执行
+pnpm exec unplugin-offline report dist --previous previous.json --json
+```
+
+核心和插件接收 `previousReport` 对象。也可直接调用 `compareReports(previous, current, incremental)`。结果包含新增、修改、删除的 URL，以及预计下载量 `downloadSize` 和复用量 `reusedSize`。统计按相同应用、相同作用域、上次安装成功且缓存完整时的原始文件字节数计算。关闭增量更新时下载量为全部首次安装文件大小。基准报告不参与版本计算。
+
+---
+
+[选项与缓存行为](./configuration.zh-CN.md) · [浏览器离线验收](./verification.zh-CN.md)

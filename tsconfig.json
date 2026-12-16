@@ -1,0 +1,17 @@
+{
+  "extends": "@ntnyq/tsconfig/strict.json",
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["DOM", "WebWorker", "ES2023"],
+    "module": "ESNext",
+    "types": ["node", "vite/client"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "paths": {
+      "unplugin-offline/*": ["./src/*.ts"]
+    }
+  },
+  "exclude": ["dist", "playground/dist", "node_modules"]
+}
