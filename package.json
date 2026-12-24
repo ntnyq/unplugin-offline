@@ -1,6 +1,6 @@
 {
   "name": "unplugin-offline",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "Generate a native offline service worker from build assets or a static site directory",
   "keywords": [
     "esbuild",
