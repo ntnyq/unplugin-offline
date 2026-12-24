@@ -66,6 +66,7 @@ await removeRoute('guide')
 ```
 
 - 下载按批次排队。每次下载返回该批次结束时的进度。`getDownloadProgress()` 只读取当前或最近一次批次的进度。`pauseDownload()` 和 `cancelDownload()` 中止当前批次，已完成的文件保留。原下载 Promise 返回含 `progress` 的快照，状态为 `paused` 或 `cancelled`。恢复时逐文件校验并复用已有副本。工作线程重启后，请向 `resumeDownload(route)` 明确传入路由。
+- 下载和恢复请求在排队和执行期间每 30 秒收到一次心跳。连续 120 秒未收到回复时，客户端抛出通信超时错误（`error.name === 'TimeoutError'`）。工作线程可能仍在下载，重试前可调用 `getDownloadProgress()` 查看进度。
 - `removeRoute(route)` 保留首次安装文件和其他已完整下载路由依赖的文件。`getCacheEntries()` 返回当前版本的文件列表。`getStorageEstimate()` 返回浏览器对整个源的用量和配额估算，单位为字节。客户端仍导出兼容别名 `getCacheEstimate()`。
 - `unregisterOffline()` 注销注册并保留缓存。`resetOffline()` 先清理缓存再注销。再次打开带有自动注册脚本的页面时会重新安装。
 - `onOfflineReady`、`onUpdateAvailable`、`onUpdateBlocked` 在对应状态变为真时通知。`onCacheHit`、`onCacheMiss` 提供请求 URL。`onCacheError`、`onQuotaExceeded` 提供错误信息。所有订阅函数都返回取消订阅的函数。

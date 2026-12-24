@@ -1,4 +1,4 @@
-import type { CacheInfo } from '../core/channel'
+import { withDownloadHeartbeat, type CacheInfo } from '../core/channel'
 import { manifestPath } from '../core/path'
 import {
   updateGroup,
@@ -208,8 +208,13 @@ self.addEventListener('message', event => {
       return
     }
 
+    const task = manage(data.action, data.route)
+    const result = OFFLINE_MANAGEMENT
+      ? withDownloadHeartbeat(data, port, task)
+      : task
+
     event.waitUntil(
-      manage(data.action, data.route).then(
+      result.then(
         info => port.postMessage(info),
         async (err: unknown) => {
           port.postMessage({ error: String(err) })

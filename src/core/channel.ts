@@ -1,7 +1,7 @@
 import { manifestPath } from './path'
 
 /**
- * Maximum wait in milliseconds for a download or resume operation.
+ * Maximum silence in milliseconds on a download or resume port.
  */
 const DOWNLOAD_TIMEOUT_MS = 120_000
 
@@ -68,25 +68,36 @@ export function sendCacheAction(
   return new Promise<CacheInfo | Pick<CacheInfo, 'progress'>>(
     (resolve, reject) => {
       const { port1, port2 } = new MessageChannel()
-      // Allow extra time for route downloads on slow connections while bounding
-      // the wait for an unresponsive worker.
-      const timer = setTimeout(
-        () => {
-          port1.close()
-          reject(new Error('Offline worker timed out'))
-        },
-        action === 'download' || action === 'resume'
-          ? DOWNLOAD_TIMEOUT_MS
-          : REQUEST_TIMEOUT_MS,
-      )
+      const heartbeat = action === 'download' || action === 'resume'
+      const timeout = heartbeat ? DOWNLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+      const onTimeout = () => {
+        port1.close()
+        const error = new Error('Offline worker timed out')
+
+        error.name = 'TimeoutError'
+        reject(error)
+      }
+      let timer = setTimeout(onTimeout, timeout)
 
       port1.addEventListener(
         'message',
         (
           event: MessageEvent<
-            CacheInfo | Pick<CacheInfo, 'progress'> | { error: string }
+            | CacheInfo
+            | Pick<CacheInfo, 'progress'>
+            | { error: string }
+            | { heartbeat: true }
           >,
         ) => {
+          if ('heartbeat' in event.data) {
+            if (heartbeat) {
+              clearTimeout(timer)
+              timer = setTimeout(onTimeout, timeout)
+            }
+
+            return
+          }
+
           clearTimeout(timer)
           port1.close()
 
@@ -98,11 +109,42 @@ export function sendCacheAction(
         },
       )
       port1.start()
-      worker.postMessage({ type: 'unplugin-offline:cache', action, route }, [
-        port2,
-      ])
+      worker.postMessage(
+        { type: 'unplugin-offline:cache', action, route, heartbeat },
+        [port2],
+      )
     },
   )
+}
+
+/**
+ * Keep the request port active while a batch waits in the queue or fetches a
+ * single slow file. Only clients that opt in understand intermediate replies.
+ * @param request - Cache command with optional heartbeat support.
+ * @param port - Reply port dedicated to this request.
+ * @param task - Cache operation including the final inspection.
+ * @returns The original result or failure after stopping the heartbeat.
+ */
+export function withDownloadHeartbeat(
+  request: { action: unknown },
+  port: MessagePort,
+  task: Promise<CacheInfo>,
+) {
+  if (
+    (request.action !== 'download' && request.action !== 'resume') ||
+    !('heartbeat' in request) ||
+    request.heartbeat !== true
+  ) {
+    return task
+  }
+
+  // Send four heartbeats per timeout window to tolerate delayed delivery.
+  const timer = setInterval(
+    () => port.postMessage({ heartbeat: true }),
+    DOWNLOAD_TIMEOUT_MS / 4,
+  )
+
+  return task.finally(() => clearInterval(timer))
 }
 
 /**

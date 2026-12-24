@@ -1,4 +1,6 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, assert, expect, it, vi } from 'vitest'
+import { withDownloadHeartbeat } from '../../src/core/channel'
+import type { CacheInfo } from '../../src/core/channel'
 
 function worker(state: ServiceWorkerState) {
   return Object.assign(new EventTarget(), {
@@ -279,7 +281,76 @@ it.each([
     await vi.advanceTimersByTimeAsync(1)
     await pending
     expect(rejected).toHaveBeenCalledExactlyOnceWith(
-      new Error('Offline worker timed out'),
+      expect.objectContaining({
+        name: 'TimeoutError',
+        message: 'Offline worker timed out',
+      }),
     )
   },
 )
+
+it('keeps a slow download and a queued resume alive until their own replies', async () => {
+  const { client, registration } = await browser()
+  const settled = vi.fn<() => void>()
+
+  await client.registerOffline()
+  vi.advanceTimersByTime(0)
+  const baseline = vi.getTimerCount()
+
+  const info: CacheInfo = {
+    version: 'v1',
+    hits: 0,
+    files: [],
+    cacheSize: 0,
+    ready: true,
+    routes: [],
+  }
+
+  const first = new Promise<CacheInfo>(resolve => {
+    setTimeout(() => resolve(info), 180_000)
+  })
+  const queued = first.then(
+    () =>
+      new Promise<CacheInfo>((_, reject) => {
+        setTimeout(() => reject(new Error('Transfer failed')), 150_000)
+      }),
+  )
+
+  const replies: Promise<void>[] = []
+  const reply =
+    (task: Promise<CacheInfo>) =>
+    (data: unknown, [port]: MessagePort[]) => {
+      assert.isDefined(port)
+      assert(typeof data === 'object')
+      assert(data !== null)
+      assert('action' in data)
+      replies.push(
+        withDownloadHeartbeat(data, port, task).then(
+          snapshot => port.postMessage(snapshot),
+          (error: unknown) => port.postMessage({ error: String(error) }),
+        ),
+      )
+    }
+
+  registration.active.postMessage
+    .mockImplementationOnce(reply(first))
+    .mockImplementationOnce(reply(queued))
+  const download = client.downloadRoute('slow').finally(settled)
+  const resume = client
+    .resumeDownload('queued')
+    .finally(settled)
+    .catch((error: unknown) => error)
+
+  await vi.advanceTimersByTimeAsync(179_999)
+  expect(settled).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  await expect(download).resolves.toStrictEqual(info)
+  await vi.advanceTimersByTimeAsync(149_999)
+  expect(settled).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  await expect(resume).resolves.toStrictEqual(
+    new Error('Error: Transfer failed'),
+  )
+  await Promise.all(replies)
+  expect(vi.getTimerCount()).toBe(baseline)
+})
