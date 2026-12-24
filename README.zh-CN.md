@@ -1,5 +1,10 @@
 # unplugin-offline
 
+[![CI](https://github.com/ntnyq/unplugin-offline/workflows/CI/badge.svg)](https://github.com/ntnyq/unplugin-offline/actions)
+[![NPM VERSION](https://img.shields.io/npm/v/unplugin-offline.svg)](https://www.npmjs.com/package/unplugin-offline)
+[![NPM DOWNLOADS](https://img.shields.io/npm/dy/unplugin-offline.svg)](https://www.npmjs.com/package/unplugin-offline)
+[![LICENSE](https://img.shields.io/github/license/ntnyq/unplugin-offline.svg)](https://github.com/ntnyq/unplugin-offline/blob/main/LICENSE)
+
 [English](./README.md) · **简体中文**
 
 为静态站点生成原生 Service Worker。首次联网安装成功后，用户可以断网重开页面、刷新路由并加载预缓存的动态模块。
@@ -11,6 +16,21 @@
 ```sh
 pnpm add -D unplugin-offline
 ```
+
+## 使用
+
+在 `vite.config.ts` 中添加插件。
+
+```ts
+import Offline from 'unplugin-offline/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [Offline()],
+})
+```
+
+运行 `pnpm exec vite build`，插件会生成 `dist/sw.js`，并将注册脚本注入预缓存的 HTML 页面。要验证离线访问，运行 `pnpm exec vite preview`，通过 localhost 打开站点，等待 Service Worker 激活后断网刷新页面。
 
 ## 文档
 

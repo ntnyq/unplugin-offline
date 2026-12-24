@@ -9,6 +9,6 @@
   },
   "devDependencies": {
     "unplugin-offline": "workspace:*",
-    "vite": "^8.4.4"
+    "vite": "^8.4.6"
   }
 }

@@ -1,5 +1,10 @@
 # unplugin-offline
 
+[![CI](https://github.com/ntnyq/unplugin-offline/workflows/CI/badge.svg)](https://github.com/ntnyq/unplugin-offline/actions)
+[![NPM VERSION](https://img.shields.io/npm/v/unplugin-offline.svg)](https://www.npmjs.com/package/unplugin-offline)
+[![NPM DOWNLOADS](https://img.shields.io/npm/dy/unplugin-offline.svg)](https://www.npmjs.com/package/unplugin-offline)
+[![LICENSE](https://img.shields.io/github/license/ntnyq/unplugin-offline.svg)](https://github.com/ntnyq/unplugin-offline/blob/main/LICENSE)
+
 **English** · [简体中文](./README.zh-CN.md)
 
 Generate a native service worker for your static site. Once the service worker installs during an online visit, users can reopen pages, reload routes, and load precached modules through dynamic imports while offline.
@@ -11,6 +16,21 @@ Building your site requires Node.js 22.22.0 or later.
 ```sh
 pnpm add -D unplugin-offline
 ```
+
+## Usage
+
+Add the plugin to `vite.config.ts`.
+
+```ts
+import Offline from 'unplugin-offline/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [Offline()],
+})
+```
+
+Run `pnpm exec vite build` to generate `dist/sw.js` and inject the registration script into precached HTML pages. To test offline access, run `pnpm exec vite preview`, open the site on localhost, wait for the service worker to activate, then disconnect and reload.
 
 ## Documentation
 
