@@ -206,3 +206,90 @@ it('rejects an empty installation manifest even when a route has files', async (
     }),
   ).rejects.toThrow('Empty precache manifest')
 })
+
+it('budgets the full route graph and reports bytes shared with installation', async () => {
+  const files = new Map([
+    ['shared.js', 'export default 1'],
+    ['page.js', 'import "./shared.js"'],
+  ])
+  const precache = {
+    include: ['shared.js'],
+    maxEntries: 1,
+    routes: { '/用户/': ['page.js'] },
+  }
+  const base = '/app/'
+  const path = base + encodeURIComponent('用户')
+  const result = await buildOffline(files, {
+    base,
+    precache: {
+      ...precache,
+      routeBudgets: { 用户: { maxEntries: 2, maxTotalSize: '36B' } },
+    },
+  })
+
+  expect(result.report.routeStats[path]).toStrictEqual({
+    files: 2,
+    totalSize: 36,
+    sharedSize: 16,
+    downloadSize: 20,
+  })
+  expect(result.report.version).toBe(
+    (await buildOffline(files, { base, precache })).report.version,
+  )
+  await expect(
+    buildOffline(files, {
+      base,
+      precache: {
+        ...precache,
+        routeBudgets: {
+          用户: { maxEntries: 1, maxTotalSize: 35, maxFileSize: 19 },
+        },
+      },
+    }),
+  ).rejects.toThrow(
+    [
+      `Route ${path}: /app/page.js: 20 bytes exceed maxFileSize (19)`,
+      `Route ${path}: 36 bytes exceed maxTotalSize (35)`,
+      `Route ${path}: 2 files exceed maxEntries (1)`,
+    ].join('\n'),
+  )
+})
+
+it('rejects budgets for unknown or duplicate route paths', async () => {
+  const routes = { docs: ['a.txt'] }
+
+  await expect(
+    buildOffline(assets, {
+      precache: { routes, routeBudgets: { news: {}, docs: {}, '/docs/': {} } },
+    }),
+  ).rejects.toThrow(/routeBudgets route: news\n.*routeBudgets route: \/docs\//)
+})
+
+it('validates route, runtime and upgrade settings in JSON', () => {
+  const options = {
+    precache: {
+      routes: { docs: ['a.txt'] },
+      routeBudgets: {
+        docs: { maxEntries: 0, maxTotalSize: '2MB', maxFileSize: 4 },
+      },
+    },
+    runtimeCaching: { maxTotalSize: '1.5KB' },
+    update: { preserveRoutes: true },
+  } as const
+
+  validateOptions(options, 'offline.json')
+  expect(resolveOptions(options)).toMatchObject({
+    runtimeCaching: { maxTotalSize: 1536 },
+    preserveRoutes: true,
+  })
+
+  for (const invalid of [
+    { precache: { routeBudgets: { docs: { maxEntries: -1 } } } },
+    { runtimeCaching: { maxTotalSize: -1 } },
+    { update: { preserveRoutes: 1 } },
+  ]) {
+    expect(() => validateOptions(invalid, 'offline.json')).toThrow(
+      'offline.json',
+    )
+  }
+})

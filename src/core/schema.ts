@@ -81,6 +81,16 @@ const precache = z
     required: list,
     publicDir: z.boolean(),
     routes: z.record(z.string(), list.min(1)),
+    routeBudgets: z.record(
+      z.string(),
+      z
+        .strictObject({
+          maxFileSize: size,
+          maxTotalSize: size,
+          maxEntries: z.int().nonnegative(),
+        })
+        .partial(),
+    ),
     incremental: z.boolean(),
     maxFileSize: size,
     maxTotalSize: size,
@@ -97,6 +107,7 @@ const precache = z
 const runtime = z
   .strictObject({
     mode: z.enum(['assets', 'same-origin']),
+    maxTotalSize: size,
     maxFileSize: size,
     destinations: z.array(destination),
     navigations: z.boolean(),
@@ -175,6 +186,7 @@ const schema = z
       z
         .strictObject({
           strategy: activation,
+          preserveRoutes: z.boolean(),
           syncTabs: z.boolean(),
           checkOnStart: z.boolean(),
           checkOnReconnect: z.boolean(),

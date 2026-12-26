@@ -22,7 +22,7 @@ import {
   WORKER_MARKER,
   REGISTER_MARKER,
 } from './outputs'
-import { compareReports, validate, formatSummary } from './report'
+import { compareReports, validate, formatSummary, routeStats } from './report'
 import { collectRoutes } from './routes'
 
 /**
@@ -144,7 +144,7 @@ export async function analyze(
   }
 
   report.missing = [...required]
-  report.errors = validate(report, precache)
+  report.errors = validate(report, precache, config.base)
   const payload = {
     ...workerConfig(config, report, precache, fallback),
     chunks: links,
@@ -367,6 +367,7 @@ function createReport(
         null,
       ),
       routes,
+      routeStats: routeStats(routes, entries),
       excluded: excluded.filter(item => !entryByFile.has(item.file)),
     },
   }

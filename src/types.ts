@@ -66,6 +66,15 @@ export interface PrecacheOptions {
    */
   routes?: Record<string, AssetPattern[]>
   /**
+   * Independent limits for complete route groups, including shared
+   * dependencies. Keys follow the same path rules as routes. Omit for unlimited
+   * groups.
+   */
+  routeBudgets?: Record<
+    string,
+    Pick<PrecacheOptions, 'maxFileSize' | 'maxTotalSize' | 'maxEntries'>
+  >
+  /**
    * Exclusion patterns take precedence over inclusions and apply independently
    * of the source map setting.
    *
@@ -261,6 +270,12 @@ export interface Options {
  */
 export interface UpdateOptions {
   /**
+   * Install the new manifests of fully cached routes from the previous version.
+   *
+   * @default false
+   */
+  preserveRoutes?: boolean
+  /**
    * `prompt` waits for user confirmation or for old pages to close. `auto`
    * requests activation immediately after installation.
    *
@@ -353,6 +368,30 @@ export interface OfflineReport {
    */
   routes: Record<string, PrecacheEntry[]>
   /**
+   * Route sizes in original bytes, relative to a complete initial precache.
+   */
+  routeStats: Record<
+    string,
+    {
+      /**
+       * Number of distinct files in the group.
+       */
+      files: number
+      /**
+       * Combined size of all group files.
+       */
+      totalSize: number
+      /**
+       * Bytes already present in the initial precache.
+       */
+      sharedSize: number
+      /**
+       * Additional bytes needed before downloading any other route.
+       */
+      downloadSize: number
+    }
+  >
+  /**
    * Changes to the initial precache relative to the supplied baseline.
    */
   diff?: OfflineDiff
@@ -422,6 +461,10 @@ export interface RuntimeOptions {
    * network without being cached.
    */
   maxFileSize?: Size
+  /**
+   * Maximum combined decoded response bytes. Omit for no byte limit.
+   */
+  maxTotalSize?: Size
   /**
    * Maximum number of recently accessed resources to keep. Omit for no limit.
    */

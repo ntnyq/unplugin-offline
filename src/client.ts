@@ -8,8 +8,7 @@ import {
   connectAutomatic,
 } from './core/registration'
 import { getAutoState, bindUpdates } from './core/updates'
-import type { UpdateSettings } from './core/updates'
-import type { UpdateOptions } from './types'
+import type { RegistrationOptions, UpdateSettings } from './core/updates'
 
 /**
  * Network, installation, and update status for the current page.
@@ -291,7 +290,7 @@ function attach(current: ServiceWorkerRegistration, settings?: UpdateSettings) {
  */
 export async function registerOffline(
   url = '/sw.js',
-  options: Omit<UpdateOptions, 'strategy' | 'syncTabs'> = {},
+  options: RegistrationOptions = {},
 ) {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return undefined

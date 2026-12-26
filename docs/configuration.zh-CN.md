@@ -17,12 +17,15 @@
 | `precache.publicDir`                                   | `true`                  | 是否收集 Vite 复制的公共资源                                                                                                   |
 | `precache.incremental`                                 | `true`                  | 安装时复用同一应用上一版本中摘要未变化的响应                                                                                   |
 | `precache.maxFileSize` / `maxTotalSize` / `maxEntries` | 无上限                  | `maxEntries` 接受非负安全整数。文件大小按原始字节数计算，支持数字或 B、KB、MB、GB，按 1024 进位                                |
+| `precache.routeBudgets`                                | 无上限                  | 按路由设置完整资源组的 `maxFileSize`、`maxTotalSize` 和 `maxEntries`。                                                         |
 | `strategy`                                             | `cache-first`           | 支持五种策略。预缓存页面与静态资源共用此策略，可通过 `rules` 覆盖                                                              |
 | `runtimeCaching`                                       | `false`                 | 支持 `'assets'`、`'same-origin'` 或运行时缓存选项对象。写入失败仍返回网络响应                                                  |
+| `runtimeCaching.maxTotalSize`                          | 无上限                  | 限制运行时缓存的解码后正文总字节数，超限时按 LRU 顺序淘汰。                                                                    |
 | `runtimeCaching.includeOutsideScope`                   | `false`                 | 允许 `assets` 模式缓存作用域外的同源静态资源，仍受 `destinations` 限制                                                         |
 | `navigateFallback`                                     | 存在时使用 `index.html` | 断网时先匹配实际页面或目录首页，再使用指定文件。设为 `false` 关闭回退                                                          |
 | `navigateExclude`                                      | `[]`                    | 跳过指定路径及子路径的导航，例如 `['admin']`。排除文件还需配置 `precache.exclude`                                              |
 | `update`                                               | `'prompt'`              | 等待用户确认或旧页面关闭。`'auto'` 安装后立即激活。对象形式支持主动检查、事件及自动刷新                                        |
+| `update.preserveRoutes`                                | `false`                 | 安装新版本时保留上一版本中缓存完整且仍存在的路由。                                                                             |
 | `report`                                               | `false`                 | `true` 打印摘要，`'json'` 写入 `offline-report.json`，只覆盖带有本工具生成器标记的报告                                         |
 
 ## 版本与完整性校验

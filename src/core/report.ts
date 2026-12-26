@@ -1,9 +1,14 @@
-import type { OfflineDiff, OfflineReport, PrecacheOptions } from '../types'
+import type {
+  OfflineDiff,
+  OfflineReport,
+  PrecacheOptions,
+  PrecacheEntry,
+} from '../types'
 import { hasSameMetadata } from './additional'
-import { parseSize } from './options'
+import { parseSize, routeUrl } from './options'
 
 /**
- * @param value - Maximum number of entries in the initial precache.
+ * @param value - Maximum number of entries in a manifest or route group.
  * @returns A nonnegative safe integer, or Infinity when the limit is omitted.
  */
 function parseCount(value?: number) {
@@ -19,21 +24,100 @@ function parseCount(value?: number) {
 }
 
 /**
+ * @param routes - Dependency groups keyed by deployment path.
+ * @param entries - Initial precache after resolving additional resources.
+ * @returns Per-route totals assuming no other routes have been downloaded.
+ */
+export function routeStats(
+  routes: OfflineReport['routes'],
+  entries: PrecacheEntry[],
+): OfflineReport['routeStats'] {
+  const initial = new Set(entries.map(item => item.url))
+
+  return Object.fromEntries(
+    Object.entries(routes).map(([path, group]) => {
+      let totalSize = 0
+      let sharedSize = 0
+
+      for (const item of group) {
+        totalSize += item.size
+
+        if (initial.has(item.url)) {
+          sharedSize += item.size
+        }
+      }
+
+      return [
+        path,
+        {
+          files: group.length,
+          totalSize,
+          sharedSize,
+          downloadSize: totalSize - sharedSize,
+        },
+      ]
+    }),
+  )
+}
+
+/**
  * @param report - Statistics for the filtered manifest.
  * @param limits - Budgets to check before generation.
+ * @param base - Deployment prefix used to resolve budget keys.
  * @returns All validation errors so CI can display them together.
  */
-export function validate(report: OfflineReport, limits: PrecacheOptions) {
+export function validate(
+  report: OfflineReport,
+  limits: PrecacheOptions,
+  base: string,
+) {
   const errors = report.missing.map(file => `Missing required asset: ${file}`)
-  const maxFile = parseSize(limits.maxFileSize)
-  const maxTotal = parseSize(limits.maxTotalSize)
-  const maxEntries = parseCount(limits.maxEntries)
 
   if (!report.entries.length) {
     errors.push('Empty precache manifest')
   }
 
-  for (const entry of report.entries) {
+  errors.push(...checkBudget(report.entries, report.totalSize, limits))
+  const seen = new Set<string>()
+
+  for (const [route, budget] of Object.entries(limits.routeBudgets ?? {})) {
+    const path = routeUrl(base, route)
+    const group = report.routes[path]
+    const stats = report.routeStats[path]
+
+    if (!group || !stats || seen.has(path)) {
+      errors.push(`Unknown or duplicate precache.routeBudgets route: ${route}`)
+      continue
+    }
+
+    seen.add(path)
+    errors.push(
+      ...checkBudget(group, stats.totalSize, budget).map(
+        message => `Route ${path}: ${message}`,
+      ),
+    )
+  }
+
+  return errors
+}
+
+/**
+ * @param entries - Initial manifest or one complete route group.
+ * @param totalSize - Original bytes across the selected files.
+ * @param limits - Independent file, byte and count limits.
+ * @returns All exceeded limits for this group.
+ */
+function checkBudget(
+  entries: PrecacheEntry[],
+  totalSize: number,
+  limits: PrecacheOptions,
+) {
+  const errors: string[] = []
+  const maxFile = parseSize(limits.maxFileSize)
+  const maxTotal = parseSize(limits.maxTotalSize)
+  const maxEntries = parseCount(limits.maxEntries)
+
+  for (const entry of entries) {
     if (entry.size > maxFile) {
       errors.push(
         `${entry.url}: ${entry.size} bytes exceed maxFileSize (${maxFile})`,
@@ -41,14 +125,12 @@ export function validate(report: OfflineReport, limits: PrecacheOptions) {
     }
   }
 
-  if (report.totalSize > maxTotal) {
-    errors.push(`${report.totalSize} bytes exceed maxTotalSize (${maxTotal})`)
+  if (totalSize > maxTotal) {
+    errors.push(`${totalSize} bytes exceed maxTotalSize (${maxTotal})`)
   }
 
-  if (report.entries.length > maxEntries) {
-    errors.push(
-      `${report.entries.length} files exceed maxEntries (${maxEntries})`,
-    )
+  if (entries.length > maxEntries) {
+    errors.push(`${entries.length} files exceed maxEntries (${maxEntries})`)
   }
 
   return errors
@@ -64,8 +146,9 @@ export function formatSummary(report: OfflineReport) {
   return [
     `[unplugin-offline] ${version} · ${entries.length} files · ${totalSize} bytes · ${excluded.length} excluded`,
     ...(largest ? [`Largest: ${largest.url} (${largest.size} bytes)`] : []),
-    ...Object.entries(report.routes).map(
-      ([route, group]) => `Route: ${route} (${group.length} files)`,
+    ...Object.entries(report.routeStats).map(
+      ([route, stats]) =>
+        `Route: ${route} (${stats.files} files) · ${stats.totalSize} bytes · shared ${stats.sharedSize} bytes · download ${stats.downloadSize} bytes`,
     ),
     ...(report.diff
       ? [

@@ -1,4 +1,4 @@
-import { afterEach, assert, expect, it, vi } from 'vitest'
+import { afterEach, assert, expect, expectTypeOf, it, vi } from 'vitest'
 import { withDownloadHeartbeat } from '../../src/core/channel'
 import type { CacheInfo } from '../../src/core/channel'
 
@@ -353,4 +353,13 @@ it('keeps a slow download and a queued resume alive until their own replies', as
   )
   await Promise.all(replies)
   expect(vi.getTimerCount()).toBe(baseline)
+})
+
+it('excludes worker-only upgrade options from manual registration', async () => {
+  const { registerOffline } = await import('../../src/client')
+
+  expectTypeOf(registerOffline)
+    .parameter(1)
+    .exclude<undefined>()
+    .not.toHaveProperty('preserveRoutes')
 })

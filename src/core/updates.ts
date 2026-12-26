@@ -1,12 +1,18 @@
 import type { UpdateOptions } from '../types'
 
 /**
+ * Page settings accepted by manual registration. Activation, tab coordination
+ * and route migration are configured when generating the worker.
+ */
+export type RegistrationOptions = Omit<
+  UpdateOptions,
+  'strategy' | 'syncTabs' | 'preserveRoutes'
+>
+
+/**
  * Client update settings with the check interval converted to milliseconds.
  */
-export type UpdateSettings = Omit<
-  UpdateOptions,
-  'strategy' | 'syncTabs' | 'checkInterval'
-> & {
+export type UpdateSettings = Omit<RegistrationOptions, 'checkInterval'> & {
   /**
    * Interval between checks in milliseconds. Zero disables periodic checks.
    */

@@ -4,7 +4,7 @@ import { sizedRequest, storedSize, withQuotaRetry } from './storage'
 /**
  * @param key - Runtime cache name specific to the scope, application, and
  *   version.
- * @param rules - Entry count and lifetime limits.
+ * @param rules - Entry count, byte and lifetime limits.
  * @returns Serialized runtime cache operations independent of the installation
  *   manifest.
  */
@@ -21,10 +21,9 @@ export function createRuntime(key: string, rules: RuntimeConfig) {
 
     const cache = await caches.open(key)
     const timestamps = await readIndex(cache, index)
-    const now = Date.now()
 
     const hit = await touch(cache, timestamps, request, response)
-    const evicted = evict(timestamps, now, rules)
+    const evicted = await evict(cache, timestamps, rules, response)
 
     if (hit || response || evicted.length) {
       await Promise.all(
@@ -51,12 +50,11 @@ export function createRuntime(key: string, rules: RuntimeConfig) {
     read: (request: Request) => run(() => access(request)),
     write(request: Request, response: Response) {
       return run(async () => {
-        const limit = rules === false ? null : rules.maxFileSize
+        const limit = responseLimit(rules)
 
         // Skip reading uncompressed bodies known to exceed the limit. Measure
         // the decoded size for all other responses.
         if (
-          limit !== null &&
           !response.headers.has('content-encoding') &&
           Number(response.headers.get('content-length')) > limit
         ) {
@@ -65,7 +63,7 @@ export function createRuntime(key: string, rules: RuntimeConfig) {
 
         const stored = await sizedRequest(request, response)
 
-        if (limit !== null && storedSize(stored) > limit) {
+        if (storedSize(stored) > limit) {
           return undefined
         }
 
@@ -95,12 +93,65 @@ export function createRuntime(key: string, rules: RuntimeConfig) {
 type RuntimeConfig = ResolvedOptions['runtimeCaching']
 
 /**
+ * @param rules - Limits for the current application version.
+ * @returns Largest response that can fit within both byte limits.
+ */
+function responseLimit(rules: RuntimeConfig) {
+  return rules === false
+    ? 0
+    : Math.min(rules.maxFileSize ?? Infinity, rules.maxTotalSize ?? Infinity)
+}
+
+/**
+ * @param cache - Runtime cache after writing the response.
+ * @param timestamps - Access order reconciled with the stored cache keys.
+ * @param evicted - Unindexed URLs to remove with other evicted entries.
+ * @param limit - Byte limit on writes. Omitted when no size check is needed.
+ * @returns Decoded bytes per URL, including all Vary variants.
+ */
+async function runtimeSizes(
+  cache: Cache,
+  timestamps: Map<string, number>,
+  evicted: string[],
+  limit?: number,
+) {
+  if (limit === undefined) {
+    return () => 0
+  }
+
+  const sizes = new Map<string, number>()
+
+  for (const key of await cache.keys()) {
+    if (key.url !== location.href) {
+      sizes.set(key.url, (sizes.get(key.url) ?? 0) + storedSize(key))
+    }
+  }
+
+  // A worker can stop between writing a response and updating its index.
+  // Unindexed responses have no reliable age and cannot be served by touch.
+  for (const url of sizes.keys()) {
+    if (!timestamps.has(url)) {
+      evicted.push(url)
+    }
+  }
+
+  for (const url of timestamps.keys()) {
+    if (!sizes.has(url)) {
+      timestamps.delete(url)
+    }
+  }
+
+  return (url: string) => sizes.get(url) ?? 0
+}
+
+/**
  * @param cache - Runtime cache for this version.
  * @param index - Internal key for write timestamps.
  * @returns URLs in access order with their write timestamps.
  */
 async function readIndex(cache: Cache, index: string) {
-  const records: unknown = await (await cache.match(index))?.json()
+  const response = await cache.match(index)
+  const records: unknown = await response?.json().catch(() => undefined)
   const timestamps = new Map<string, number>()
 
   if (Array.isArray(records)) {
@@ -119,32 +170,49 @@ async function readIndex(cache: Cache, index: string) {
 }
 
 /**
+ * @param cache - Runtime cache for this version.
  * @param timestamps - Index updated in place to remove invalid entries.
- * @param now - Current timestamp in milliseconds.
  * @param rules - Configured capacity and lifetime.
+ * @param response - Only writes can increase the combined size.
  * @returns URLs to remove from the cache.
  */
-function evict(
+async function evict(
+  cache: Cache,
   timestamps: Map<string, number>,
-  now: number,
   rules: Exclude<RuntimeConfig, false>,
+  response?: Response,
 ) {
+  const now = Date.now()
   const evicted: string[] = []
+  const sizes = await runtimeSizes(
+    cache,
+    timestamps,
+    evicted,
+    response && rules.maxTotalSize,
+  )
+
+  let total = 0
 
   for (const [url, time] of timestamps) {
     if (rules.maxAge !== null && now - time >= rules.maxAge) {
       timestamps.delete(url)
       evicted.push(url)
+    } else {
+      total += sizes(url)
     }
   }
 
   // Remove all expired entries first to avoid evicting valid, infrequently used
   // files.
   for (const url of timestamps.keys()) {
-    if (rules.maxEntries === null || timestamps.size <= rules.maxEntries) {
+    if (
+      timestamps.size <= (rules.maxEntries ?? Infinity) &&
+      total <= (rules.maxTotalSize ?? Infinity)
+    ) {
       break
     }
 
+    total -= sizes(url)
     timestamps.delete(url)
     evicted.push(url)
   }

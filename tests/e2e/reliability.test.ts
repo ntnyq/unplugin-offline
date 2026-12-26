@@ -23,7 +23,7 @@ const options: Options = {
       shared: ['extra/one.txt', 'shared.txt'],
     },
   },
-  runtimeCaching: { maxEntries: 2 },
+  runtimeCaching: { maxEntries: 2, maxTotalSize: '26B' },
   rules: [
     { pattern: 'only.txt', strategy: 'cache-only' },
     { pattern: 'online.js', strategy: 'network-only' },
@@ -94,8 +94,11 @@ function serve(dir: string) {
 
     if (url === '/slow.js' && hits.filter(item => item === url).length > 1) {
       setTimeout(() => response.end('too late'), 500)
+    } else if (url === '/extra/pending.txt') {
+      response.writeHead(200)
+      response.flushHeaders()
     } else if (url === '/extra/two.txt') {
-      setTimeout(() => response.end('two'), 450)
+      setTimeout(() => assets(request, response), 450)
     } else if (url === '/fresh.txt') {
       response.end(String(hits.filter(item => item === url).length))
     } else if (url.startsWith('/runtime') || url === '/quota.txt') {
@@ -379,4 +382,160 @@ it('reports a failed route download and reuses verified files when resuming', as
   })
   expect(hits.filter(path => path === '/extra/one.txt')).toHaveLength(1)
   expect(hits.filter(path => path === '/shared.txt')).toHaveLength(2)
+})
+
+it('evicts enough runtime entries by decoded size and skips oversized responses', async ({
+  page,
+}) => {
+  const read = (url: string) =>
+    page.evaluate(path => fetch(path).then(r => r.text()), url)
+  const paths = () =>
+    page.evaluate(async () =>
+      (await client.getCacheEntries())
+        .map(file => new URL(file.url).pathname)
+        .filter(path => path.startsWith('/runtime'))
+        .toSorted(),
+    )
+
+  await read('/runtime1.txt')
+  await read('/runtime2.txt')
+  await expect.poll(paths).toStrictEqual(['/runtime1.txt', '/runtime2.txt'])
+  const large = '/runtime-too-large-for-cache.txt'
+
+  expect(await read(large)).toBe(large)
+  expect(await paths()).toStrictEqual(['/runtime1.txt', '/runtime2.txt'])
+  await read('/runtime-longer.txt')
+  await expect.poll(paths).toStrictEqual(['/runtime-longer.txt'])
+})
+
+it('preserves complete routes with updated dependencies and skips incomplete groups', async ({
+  page,
+  site: { dir, hits },
+}) => {
+  await page.evaluate(() => client.downloadRoute('extra'))
+  await writeFile(join(dir, 'extra/two.txt'), 'updated')
+  await writeFile(join(dir, 'extra/three.txt'), 'new')
+  const next = await generateOffline(dir, {
+    ...options,
+    update: { strategy: 'auto', preserveRoutes: true },
+  })
+
+  await page.evaluate(() => client.checkForUpdate())
+  await page.waitForFunction(
+    version => client.getOfflineState().version === version,
+    next.version,
+  )
+  expect(hits.filter(url => url === '/extra/one.txt')).toHaveLength(1)
+  expect(hits.filter(url => url === '/extra/two.txt')).toHaveLength(2)
+  expect(hits).not.toContain('/shared.txt')
+  await page.context().setOffline(true)
+  await page.reload()
+  expect(
+    await page.evaluate(() =>
+      Promise.all(
+        ['one', 'two', 'three'].map(async name =>
+          (await fetch(`/extra/${name}.txt`)).text(),
+        ),
+      ),
+    ),
+  ).toStrictEqual(['one', 'updated', 'new'])
+})
+
+it('keeps the active route offline when a replacement fails verification', async ({
+  page,
+  site: { dir, version },
+}) => {
+  await page.evaluate(() => client.downloadRoute('extra'))
+  const file = join(dir, 'extra/one.txt')
+
+  await writeFile(file, 'updated')
+  const next = await generateOffline(dir, {
+    ...options,
+    precache: { ...options.precache, incremental: false },
+    update: { strategy: 'auto', preserveRoutes: true },
+  })
+
+  await writeFile(file, 'corrupt')
+  await page.evaluate(() => client.checkForUpdate())
+  await page.waitForFunction(() => client.getOfflineState().error !== null)
+  expect((await page.evaluate(() => client.getCacheInfo())).version).toBe(
+    version,
+  )
+  expect(
+    (await page.evaluate(() => caches.keys())).some(key =>
+      key.endsWith(next.version),
+    ),
+  ).toBe(false)
+  await page.context().setOffline(true)
+  expect(
+    await page.evaluate(() => fetch('/extra/one.txt').then(r => r.text())),
+  ).toBe('one')
+})
+
+it('removes unindexed runtime responses before enforcing the byte limit', async ({
+  page,
+}) => {
+  await page.evaluate(() => fetch('/runtime-old.txt').then(r => r.text()))
+  await page.waitForFunction(async () =>
+    (await client.getCacheEntries()).some(file =>
+      file.url.endsWith('/runtime-old.txt'),
+    ),
+  )
+  await page.evaluate(async () => {
+    const name = (await caches.keys()).find(key => key.startsWith('runtime:'))
+
+    if (name === undefined) {
+      throw new Error('Missing runtime cache')
+    }
+
+    const cache = await caches.open(name)
+
+    await cache.delete('/sw.js')
+    await fetch('/runtime-new.txt')
+  })
+  await page.waitForFunction(async () =>
+    (await client.getCacheEntries()).some(file =>
+      file.url.endsWith('/runtime-new.txt'),
+    ),
+  )
+  expect(
+    await page.evaluate(async () =>
+      Boolean(await caches.match('/runtime-old.txt')),
+    ),
+  ).toBe(false)
+})
+
+it('rejects an interrupted route migration before activation', async ({
+  page,
+  site: { dir, version, hits },
+}) => {
+  await page.evaluate(() => client.downloadRoute('extra'))
+  await writeFile(join(dir, 'extra/pending.txt'), 'updated')
+  const next = await generateOffline(dir, {
+    ...options,
+    update: { strategy: 'auto', preserveRoutes: true },
+  })
+
+  await page.evaluate(() => client.checkForUpdate())
+  await expect.poll(() => hits).toContain('/extra/pending.txt')
+  await page.evaluate(async () => {
+    const worker = (await navigator.serviceWorker.ready).installing
+
+    if (!worker) {
+      throw new Error('Missing installing worker')
+    }
+
+    worker.postMessage({ type: 'unplugin-offline:cache', action: 'cancel' }, [
+      new MessageChannel().port2,
+    ])
+  })
+  await page.waitForFunction(() => client.getOfflineState().error !== null)
+  expect((await page.evaluate(() => client.getCacheInfo())).version).toBe(
+    version,
+  )
+  expect(
+    (await page.evaluate(() => caches.keys())).some(key =>
+      key.endsWith(next.version),
+    ),
+  ).toBe(false)
 })

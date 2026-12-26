@@ -70,11 +70,19 @@ function runtimeOptions(options: Options) {
   return {
     strategy,
     ...runtimeTargets(rules, offlineFirst),
-    maxFileSize:
-      rules.maxFileSize === undefined ? null : parseSize(rules.maxFileSize),
+    maxTotalSize: runtimeSize(rules.maxTotalSize),
+    maxFileSize: runtimeSize(rules.maxFileSize) ?? null,
     maxAge,
     maxEntries,
   }
+}
+
+/**
+ * @param value - Optional runtime byte limit.
+ * @returns Decoded bytes, omitting unset limits from the worker payload.
+ */
+function runtimeSize(value: RuntimeOptions['maxTotalSize']) {
+  return value === undefined ? undefined : parseSize(value)
 }
 
 /**
@@ -137,6 +145,7 @@ export function resolveOptions(options: Options) {
     },
     cacheName: options.cacheName ?? 'unplugin-offline',
     runtimeCaching: runtimeOptions(options),
+    preserveRoutes: update.preserveRoutes === true ? true : undefined,
     syncTabs: update.syncTabs !== false,
     scripts: (options.importScripts ?? []).map(name => base + encodePath(name)),
     navigateExclude: (options.navigateExclude ?? []).map(

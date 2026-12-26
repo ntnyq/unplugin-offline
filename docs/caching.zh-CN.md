@@ -21,15 +21,41 @@ const plugin = Offline({
       settings: ['assets/settings-*.js', 'images/settings/**'],
       guide: ['guide/index.html', 'assets/guide-*.js'],
     },
+    routeBudgets: {
+      settings: { maxTotalSize: '5MB', maxEntries: 30 },
+      guide: { maxFileSize: '1MB', maxTotalSize: '2MB' },
+    },
   },
-  runtimeCaching: { strategy: 'network-first', maxEntries: 100, maxAge: '7d' },
+  runtimeCaching: {
+    strategy: 'network-first',
+    maxEntries: 100,
+    maxTotalSize: '50MB',
+    maxAge: '7d',
+  },
+  update: { strategy: 'prompt', preserveRoutes: true },
 })
 ```
 
-- `include` 决定首次安装的文件。默认匹配全部非隐藏文件，按需下载时应收窄范围，并保留首页需要的共享模块、样式和字体。预算和 `required` 针对首次安装清单。
+- `include` 决定首次安装的文件。默认匹配全部非隐藏文件，按需下载时应收窄范围，并保留首页需要的共享模块、样式和字体。顶层预缓存预算和 `required` 针对首次安装清单。
 - `routes` 的键相对部署目录，值为发布文件的 glob 或正则表达式。工具递归解析 JS 和 MJS 内可静态确定的相对路径或站点路径导入，包括字面量动态导入。还会解析 HTML 的脚本、内联模块、样式、行内样式、响应式图片候选项和视频封面等媒体引用，以及 CSS 的 `@import` 和 `url()`，递归收集本地字体和图片。Vite、Rollup、Rolldown 和 esbuild 还会提供构建分块信息。生成的工作线程保留路由涉及的分块关系，供目录模式下的 `check` 和 `report` 重新计算清单。运行时拼接的路径需显式匹配。`exclude` 优先。没有匹配文件的路由会使生成失败。
-- 受控页面发生匹配的文档导航时，工作线程在后台补齐该组资源。SPA 路由切换可主动调用 `downloadOffline('settings')`，等待完成后再断网。路由资源按版本隔离，新版本激活后需要重新下载。
-- 运行时缓存默认关闭。有效期 `maxAge` 接受毫秒数或带 `s`、`m`、`h`、`d` 的字符串，按最近写入时间计算。读取、写入或查询缓存时移除过期项。超过 `maxEntries` 时按 LRU 顺序移除最久未访问的资源，命中不会重置有效期。两个上限均可省略。
+- 受控页面发生匹配的文档导航时，工作线程在后台补齐该组资源。SPA 路由切换可主动调用 `downloadOffline('settings')`，等待完成后再断网。
+- 运行时缓存默认关闭。有效期 `maxAge` 接受毫秒数或带 `s`、`m`、`h`、`d` 的字符串，按最近写入时间计算。读取、写入或查询缓存时移除过期项。超过 `maxEntries` 时按 LRU 顺序移除最久未访问的资源，命中不会重置有效期。
+
+## 路由预算与下载量
+
+`precache.routeBudgets` 的键与 `routes` 使用相同的路径规则。未知路由、规范化后重复的预算键或超出任一上限都会使生成失败。各路由独立统计完整依赖，同一路由中的文件只计一次。多个路由共用的文件分别计入各自预算。仅修改预算不会改变版本号。
+
+构建摘要和 JSON 报告按部署路径列出统计结果。例如 `report.routeStats['/docs/settings']` 包含文件数 `files`、原始总字节数 `totalSize`、与初始预缓存共享的字节数 `sharedSize`，以及两者之差 `downloadSize`。后者假设初始预缓存完整且尚未下载其他路由。
+
+## 运行时缓存容量
+
+`runtimeCaching.maxTotalSize` 接受非负字节数或带 B、KB、MB、GB 的字符串，按 1024 进位，默认不限。仅统计当前版本运行时缓存的解码后响应正文。单个响应超过总量或单文件上限时，浏览器仍会收到网络响应，已有缓存保持不变。写入时先清理过期项，再按最近最少使用顺序淘汰，直到同时满足数量和容量上限。
+
+## 升级时保留路由
+
+默认情况下，新版本激活后需要重新下载按需路由。启用 `update.preserveRoutes` 后，安装时检查上一个已激活版本的路由清单和缓存。仅迁移旧资源全部存在且新版本仍定义的路由。若旧版工作线程未记录路由清单，本次升级跳过迁移。
+
+新版本按当前清单安装，多个路由的共享文件只处理一次。启用增量复用时，工作线程校验并复用未变化的文件，下载新增或变化的文件。关闭 `precache.incremental` 后仍保留路由，所需文件从网络获取。迁移失败会中止安装，旧版本继续运行。
 
 ## 额外 URL 与动态页面
 

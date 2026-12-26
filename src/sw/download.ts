@@ -179,7 +179,9 @@ async function download(
     })
     task.status = 'completed'
   } catch (err) {
-    if (task.status === 'downloading') {
+    // Manual batches can resume later. An interrupted installation must reject
+    // the install event before a partial version can take control.
+    if (batch || task.status === 'downloading') {
       task.status = 'failed'
 
       throw err
@@ -195,6 +197,40 @@ async function download(
 }
 
 /**
+ * @param previous - Last activated version of this application.
+ * @returns Initial files plus the current dependencies of previously complete
+ *   routes. Older workers without group metadata contribute no routes.
+ */
+async function installationEntries(
+  previous: Awaited<ReturnType<typeof previousVersion>>,
+) {
+  if (!previous?.routes) {
+    return entries
+  }
+
+  const cached = new Set(
+    (await previous.cache.keys()).map(request => request.url),
+  )
+  const selected = new Map(entries.map(item => [item.url, item]))
+
+  for (const [path, group] of Object.entries(routes)) {
+    const files: unknown = Reflect.get(previous.routes, path)
+
+    if (
+      Array.isArray(files) &&
+      files.length &&
+      files.every(url => typeof url === 'string' && cached.has(url))
+    ) {
+      for (const item of group) {
+        selected.set(item.url, item)
+      }
+    }
+  }
+
+  return [...selected.values()]
+}
+
+/**
  * If verification fails, delete only the newly created cache. Keep the active
  * version and older versions still in use.
  */
@@ -202,10 +238,14 @@ export async function install() {
   const existed = await caches.has(cacheKey)
 
   try {
-    const previous = OFFLINE_INCREMENTAL ? await previousVersion() : undefined
+    const preserve = OFFLINE_ROUTES && options.preserveRoutes === true
+    const previous =
+      OFFLINE_INCREMENTAL || preserve ? await previousVersion() : undefined
 
     if (OFFLINE_MANAGEMENT) {
-      await download(entries, undefined, { previous })
+      const group = preserve ? await installationEntries(previous) : entries
+
+      await download(group, undefined, { previous })
     } else {
       await transfer(entries, new AbortController(), { previous })
     }

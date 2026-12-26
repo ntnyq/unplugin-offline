@@ -21,19 +21,45 @@ const plugin = Offline({
       settings: ['assets/settings-*.js', 'images/settings/**'],
       guide: ['guide/index.html', 'assets/guide-*.js'],
     },
+    routeBudgets: {
+      settings: { maxTotalSize: '5MB', maxEntries: 30 },
+      guide: { maxFileSize: '1MB', maxTotalSize: '2MB' },
+    },
   },
-  runtimeCaching: { strategy: 'network-first', maxEntries: 100, maxAge: '7d' },
+  runtimeCaching: {
+    strategy: 'network-first',
+    maxEntries: 100,
+    maxTotalSize: '50MB',
+    maxAge: '7d',
+  },
+  update: { strategy: 'prompt', preserveRoutes: true },
 })
 ```
 
-- `include` selects files for installation. It matches all non-hidden files by default. For on-demand downloads, narrow the list while keeping shared modules, styles, and fonts needed by the home page. Budgets and `required` apply to the initial precache manifest.
+- `include` selects files for installation. It matches all non-hidden files by default. For on-demand downloads, narrow the list while keeping shared modules, styles, and fonts needed by the home page. Top-level precache budgets and `required` apply to the initial precache manifest.
 - `routes` maps paths relative to the deployment directory to globs or regular expressions that match output files. Exclusions take precedence. Generation fails if a route matches no files. Explicitly include paths constructed at runtime.
-- When a controlled page navigates to a matching document, the worker downloads the rest of the route group in the background. For client-side routing, call `downloadOffline('settings')` and wait for it to finish before going offline. Each version has its own route cache. Download the routes again after a new version activates.
-- Runtime caching is off by default. `maxAge` accepts milliseconds or strings ending in `s`, `m`, `h`, or `d`. Entries expire relative to the last write. Cache reads, writes, and queries remove expired entries. When the cache exceeds `maxEntries`, the worker evicts the least recently used entries. Cache hits preserve the original expiration time. Both limits are optional.
+- When a controlled page navigates to a matching document, the worker downloads the rest of the route group in the background. For client-side routing, call `downloadOffline('settings')` and wait for it to finish before going offline.
+- Runtime caching is off by default. `maxAge` accepts milliseconds or strings ending in `s`, `m`, `h`, or `d`. Entries expire relative to the last write. Cache reads, writes, and queries remove expired entries. When the cache exceeds `maxEntries`, the worker evicts the least recently used entries. Cache hits preserve the original expiration time.
 
 The plugin follows relative and root-relative imports in JS and MJS files, including dynamic imports with literal paths. It also follows scripts, inline modules, stylesheets, inline styles, responsive image candidates, video posters, and other media references in HTML. It resolves CSS `@import` and `url()` references recursively to collect local fonts and images.
 
 Vite, Rollup, Rolldown, and esbuild also provide chunk metadata. The generated worker retains the chunk relationships for each route so `check` and `report` can reconstruct the manifest from the output directory.
+
+## Route budgets and download estimates
+
+Keys in `precache.routeBudgets` follow the same path rules as `routes`. Generation fails for unknown routes, duplicate normalized budget keys, or exceeded limits. Each budget counts the full dependency graph once per file. A shared file counts toward each route that needs it. Changing only the budgets leaves the version unchanged.
+
+The build summary and JSON report list statistics by deployment path. For example, `report.routeStats['/docs/settings']` contains the file count (`files`), original bytes (`totalSize`), bytes shared with the initial precache (`sharedSize`), and their difference (`downloadSize`). The estimate assumes a complete initial precache and no other downloaded routes.
+
+## Runtime cache capacity
+
+`runtimeCaching.maxTotalSize` accepts nonnegative bytes or strings ending in B, KB, MB, or GB in powers of 1024. The default is unlimited. Only decoded response bodies in the current version’s runtime cache count. A response exceeding either byte limit reaches the page without displacing cached entries. On writes, the worker removes expired entries first, then evicts the least recently used URLs until both count and size limits are met.
+
+## Keeping routes across updates
+
+By default, download on-demand routes again after activation. With `update.preserveRoutes`, installation checks the last activated version’s route manifests and cache. A route qualifies when all its old files are present and its path still exists. Workers that did not record route membership provide no routes to migrate.
+
+Installation uses the new manifest and processes shared files once. Incremental reuse verifies unchanged files and downloads new or changed ones. With `precache.incremental: false`, the worker still preserves routes and fetches their files from the network. A failed migration aborts installation and leaves the old version active.
 
 ## Additional URLs and dynamic pages
 

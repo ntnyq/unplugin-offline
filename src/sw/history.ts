@@ -51,12 +51,33 @@ async function metadata(key: string) {
       clients,
       activated: record.activated,
       revisions: revisions(record),
+      routes: routeMembership(record),
     }
   }
 
   // Earlier versions stored the installation manifest as an array.
   return Array.isArray(record)
-    ? { key, cache, clients: {}, activated: 0, revisions: {} }
+    ? {
+        key,
+        cache,
+        clients: {},
+        activated: 0,
+        revisions: {},
+        routes: undefined,
+      }
+    : undefined
+}
+
+/**
+ * @param record - Metadata of an activated cache.
+ * @returns Route membership when available in this metadata format.
+ */
+function routeMembership(record: object) {
+  return OFFLINE_ROUTES &&
+    'routes' in record &&
+    record.routes !== null &&
+    typeof record.routes === 'object'
+    ? record.routes
     : undefined
 }
 
@@ -175,6 +196,16 @@ export async function saveHistory(clients: ClientCacheMap) {
     Response.json({
       activated: Date.now(),
       clients,
+      // A later release can enable preservation even if this one did not.
+      // Store membership only. Completeness can change after activation.
+      routes: OFFLINE_ROUTES
+        ? Object.fromEntries(
+            Object.entries(scope.offlineConfig.routes).map(([path, group]) => [
+              path,
+              group.map(item => new URL(item.url, scope.location.href).href),
+            ]),
+          )
+        : undefined,
       revisions: OFFLINE_CUSTOM_REQUESTS
         ? Object.fromEntries(
             scope.offlineConfig.entries
