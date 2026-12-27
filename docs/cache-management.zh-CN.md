@@ -36,6 +36,43 @@ async function resetCache() {
 
 `update.syncTabs` 默认开启。支持 Web Locks 的浏览器中，任一标签页持有编辑锁时，自动激活和手动激活都会延后。各页面通过注册事件同步等待和激活状态。激活被阻止后，`isUpdateBlocked` 为 `true`。最后一个编辑锁释放后，已请求的激活自动继续。没有 Web Locks 时，`setUpdateBlocked` 返回拒绝的 Promise，建议使用默认的手动更新策略。默认由应用决定何时刷新页面。
 
+## 下载容量预估
+
+```ts
+import { estimateDownload } from 'unplugin-offline/client'
+
+const estimate = await estimateDownload('guide')
+const { downloadSize, availableStorage, missingFiles } = estimate
+console.log(missingFiles, downloadSize, availableStorage)
+```
+
+省略路由时，`estimateDownload()` 预估恢复初始预缓存所需的下载量。传入路由时，结果包含该组的完整依赖。需要活动的工作线程和下载管理功能。未配置路由的 `minimal` 预设会移除下载管理。未知路由会使 Promise 拒绝。
+
+返回的 `DownloadEstimate` 包含总文件数 `totalFiles`、缺失文件数 `missingFiles`、总字节数 `totalSize`、可复用字节数 `reusedSize` 和预计下载字节数 `downloadSize`。可选的 `availableStorage` 为浏览器估算的同源配额减去已用空间，单位为字节。配额查询失败或超过一秒时，结果会省略 `availableStorage`。
+
+预估只读取当前版本的预缓存键，包含已下载的共享文件，不发起网络请求。大小按解码后正文计算。未声明大小的额外 URL 在缺失时按 0 字节计算，已缓存时采用实测值。实际下载会重新校验缓存内容，损坏的文件需要重新获取。
+
+## 下载重试
+
+```ts
+import Offline from 'unplugin-offline/vite'
+
+const plugin = Offline({
+  precache: {
+    retry: {
+      attempts: 3,
+      delay: '1s',
+      backoff: 'exponential',
+      maxDelay: '30s',
+    },
+  },
+})
+```
+
+默认只请求一次。设置 `retry: {}` 采用示例中的默认值。`attempts` 是每个文件的请求总次数，包含首次请求。指数退避时等待时间依次为 1 秒、2 秒，直到达到 `maxDelay`。`backoff: 'fixed'` 始终使用初始间隔。时间可用毫秒数或带 `s`、`m`、`h` 的字符串，`maxDelay` 须大于或等于 `delay`。
+
+安装、升级迁移、手动下载和后台预取遇到网络错误、HTTP 429 或 5xx 时可重试。工作线程遵守 `Retry-After` 的秒数或 HTTP 日期，等待时间超过上限时直接返回失败。重定向、其他 HTTP 错误、完整性校验失败和缓存写入错误不触发下载重试。暂停或取消会中断等待。每个文件成功后只计一次进度。安装失败时旧版本继续运行。
+
 ## 下载控制和事件
 
 ```ts

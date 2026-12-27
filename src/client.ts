@@ -1,6 +1,6 @@
-import { sendCacheAction, routePath } from './core/channel'
+import { sendCacheAction, cacheTarget } from './core/channel'
 import type { CacheAction, CacheInfo } from './core/channel'
-import { scheduleIdle, getStorageEstimate } from './core/events'
+import { scheduleIdle, getStorageEstimate, estimateBytes } from './core/events'
 import { parseDuration } from './core/interval'
 import {
   observe,
@@ -313,7 +313,8 @@ export async function registerOffline(
   }
 }
 
-export type { CacheInfo, DownloadProgress } from './core/channel'
+export type { CacheInfo }
+export type { DownloadProgress, DownloadEstimate } from './core/channel'
 
 /**
  * Worker that completed the most recent cache query.
@@ -348,12 +349,7 @@ let releaseLock: (() => void) | undefined
 async function manage(action: CacheAction, route?: string) {
   const current = registration ?? (await activeRegistration())
 
-  if (!current?.active) {
-    throw new Error('No active offline worker')
-  }
-
-  const worker = current.active
-  const path = route === undefined ? undefined : routePath(route, current.scope)
+  const { worker, path } = cacheTarget(current, route)
   const info = await sendCacheAction(worker, action, path)
 
   if (worker === registration?.active) {
@@ -469,6 +465,7 @@ export const offlineActions = {
   clearCache,
   downloadOffline,
   downloadRoute,
+  estimateDownload,
   removeRoute,
   pauseDownload,
   resumeDownload,
@@ -723,11 +720,22 @@ export async function getCacheEntries() {
 export async function getDownloadProgress() {
   const current = registration ?? (await activeRegistration())
 
-  if (!current?.active) {
-    throw new Error('No active offline worker')
-  }
+  return (await sendCacheAction(cacheTarget(current).worker, 'progress'))
+    .progress
+}
 
-  return (await sendCacheAction(current.active, 'progress')).progress
+/**
+ * @param route - Route to estimate. Omit for the initial precache.
+ * @returns File counts, original bytes and optional free origin quota.
+ * @example
+ * ```typescript
+ * import { estimateDownload } from 'unplugin-offline/client'
+ * const { downloadSize } = await estimateDownload('settings')
+ * console.log(downloadSize)
+ * ```
+ */
+export async function estimateDownload(route?: string) {
+  return estimateBytes(registration ?? (await activeRegistration()), route)
 }
 
 export { getStorageEstimate, getStorageEstimate as getCacheEstimate }

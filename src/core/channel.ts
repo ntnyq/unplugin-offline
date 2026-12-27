@@ -45,12 +45,46 @@ export interface CacheInfo {
 }
 
 /**
+ * Snapshot of a route or the initial manifest before a download.
+ */
+export interface DownloadEstimate {
+  /**
+   * Original bytes in the selected manifest.
+   */
+  totalSize: number
+  /**
+   * Bytes missing from this version's precache.
+   */
+  downloadSize: number
+  /**
+   * Bytes already cached, including shared files.
+   */
+  reusedSize: number
+  /**
+   * Number of distinct files in the group.
+   */
+  totalFiles: number
+  /**
+   * Files absent from this version's precache.
+   */
+  missingFiles: number
+  /**
+   * Estimated free origin quota in bytes, when available.
+   */
+  availableStorage?: number
+}
+
+/**
  * @param worker - Active worker for the current registration.
  * @param action - Cache query, cleanup, or download operation.
  * @param route - Route path including the deployment prefix.
- * @returns Batch progress for a progress query, or a full cache snapshot for
- *   other actions.
+ * @returns The requested estimate, progress, or cache snapshot.
  */
+export function sendCacheAction(
+  worker: ServiceWorker,
+  action: 'estimate',
+  route?: string,
+): Promise<DownloadEstimate>
 export function sendCacheAction(
   worker: ServiceWorker,
   action: 'progress',
@@ -62,59 +96,60 @@ export function sendCacheAction(
 ): Promise<CacheInfo>
 export function sendCacheAction(
   worker: ServiceWorker,
-  action: CacheAction | 'progress',
+  action: CacheAction | 'progress' | 'estimate',
   route?: string,
 ) {
-  return new Promise<CacheInfo | Pick<CacheInfo, 'progress'>>(
-    (resolve, reject) => {
-      const { port1, port2 } = new MessageChannel()
-      const heartbeat = action === 'download' || action === 'resume'
-      const timeout = heartbeat ? DOWNLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS
-      const onTimeout = () => {
+  return new Promise<
+    DownloadEstimate | CacheInfo | Pick<CacheInfo, 'progress'>
+  >((resolve, reject) => {
+    const { port1, port2 } = new MessageChannel()
+    const heartbeat = action === 'download' || action === 'resume'
+    const timeout = heartbeat ? DOWNLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+    const onTimeout = () => {
+      port1.close()
+      const error = new Error('Offline worker timed out')
+
+      error.name = 'TimeoutError'
+      reject(error)
+    }
+    let timer = setTimeout(onTimeout, timeout)
+
+    port1.addEventListener(
+      'message',
+      (
+        event: MessageEvent<
+          | DownloadEstimate
+          | CacheInfo
+          | Pick<CacheInfo, 'progress'>
+          | { error: string }
+          | { heartbeat: true }
+        >,
+      ) => {
+        if ('heartbeat' in event.data) {
+          if (heartbeat) {
+            clearTimeout(timer)
+            timer = setTimeout(onTimeout, timeout)
+          }
+
+          return
+        }
+
+        clearTimeout(timer)
         port1.close()
-        const error = new Error('Offline worker timed out')
 
-        error.name = 'TimeoutError'
-        reject(error)
-      }
-      let timer = setTimeout(onTimeout, timeout)
-
-      port1.addEventListener(
-        'message',
-        (
-          event: MessageEvent<
-            | CacheInfo
-            | Pick<CacheInfo, 'progress'>
-            | { error: string }
-            | { heartbeat: true }
-          >,
-        ) => {
-          if ('heartbeat' in event.data) {
-            if (heartbeat) {
-              clearTimeout(timer)
-              timer = setTimeout(onTimeout, timeout)
-            }
-
-            return
-          }
-
-          clearTimeout(timer)
-          port1.close()
-
-          if ('error' in event.data) {
-            reject(new Error(event.data.error))
-          } else {
-            resolve(event.data)
-          }
-        },
-      )
-      port1.start()
-      worker.postMessage(
-        { type: 'unplugin-offline:cache', action, route, heartbeat },
-        [port2],
-      )
-    },
-  )
+        if ('error' in event.data) {
+          reject(new Error(event.data.error))
+        } else {
+          resolve(event.data)
+        }
+      },
+    )
+    port1.start()
+    worker.postMessage(
+      { type: 'unplugin-offline:cache', action, route, heartbeat },
+      [port2],
+    )
+  })
 }
 
 /**
@@ -205,4 +240,23 @@ export function routePath(route: string, scope: string) {
     new URL(relative.replace(/\/$/, ''), scope).pathname,
     base,
   )
+}
+
+/**
+ * @param current - Registration resolved for the current page.
+ * @param route - Optional route relative to the registration scope.
+ * @returns Active worker and normalized path for cache commands.
+ */
+export function cacheTarget(
+  current: ServiceWorkerRegistration | undefined,
+  route?: string,
+) {
+  if (!current?.active) {
+    throw new Error('No active offline worker')
+  }
+
+  return {
+    worker: current.active,
+    path: route === undefined ? undefined : routePath(route, current.scope),
+  }
 }

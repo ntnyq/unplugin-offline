@@ -1,3 +1,4 @@
+import { cacheTarget, sendCacheAction } from './channel'
 import type { DownloadProgress } from './channel'
 
 /**
@@ -170,4 +171,51 @@ export async function scheduleIdle(current: ServiceWorkerRegistration) {
       window.setTimeout(run)
     }
   }
+}
+
+/**
+ * @returns Optional quota data. A stalled storage API must not block the
+ *   worker's download estimate.
+ */
+async function estimateQuota() {
+  // Allow one second for optional quota data, independently of the worker timeout.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => resolve(undefined), 1000)
+  })
+
+  try {
+    return await Promise.race([getStorageEstimate(), timeout])
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * @param current - Registration for the requested application.
+ * @param route - Relative or scoped route, omitted for the initial manifest.
+ * @returns A worker snapshot enriched with the available origin quota.
+ */
+export async function estimateBytes(
+  current: ServiceWorkerRegistration | undefined,
+  route?: string,
+) {
+  const { worker, path } = cacheTarget(current, route)
+  const [estimate, storage] = await Promise.all([
+    sendCacheAction(worker, 'estimate', path),
+    estimateQuota(),
+  ])
+
+  // Workers from before this command returned a generic cache snapshot.
+  if (typeof estimate.missingFiles !== 'number') {
+    throw new Error('Download estimates require an updated offline worker')
+  }
+
+  if (storage?.quota !== undefined && storage.usage !== undefined) {
+    estimate.availableStorage = Math.max(0, storage.quota - storage.usage)
+  }
+
+  return estimate
 }

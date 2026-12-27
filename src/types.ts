@@ -120,6 +120,35 @@ export interface PrecacheOptions {
    */
   incremental?: boolean
   /**
+   * Retry transient download failures per file. Omit to try once.
+   */
+  retry?: {
+    /**
+     * Total attempts including the first request.
+     *
+     * @default 3
+     */
+    attempts?: number
+    /**
+     * Initial wait between attempts.
+     *
+     * @default '1s'
+     */
+    delay?: Duration
+    /**
+     * Grow the delay after each failure or keep it constant.
+     *
+     * @default 'exponential'
+     */
+    backoff?: 'fixed' | 'exponential'
+    /**
+     * Maximum wait per retry. A longer Retry-After stops the download.
+     *
+     * @default '30s'
+     */
+    maxDelay?: Duration
+  }
+  /**
    * Patterns for files to download first during installation.
    *
    * @default Files with HTML, CSS, or JavaScript extensions
@@ -520,6 +549,16 @@ export type CacheStrategy =
  * A request must satisfy every condition specified in the rule.
  */
 export interface CacheRule {
+  /**
+   * Give matching runtime responses a separate cache with inherited limits. Use
+   * false to skip runtime caching or omit to share the global cache.
+   */
+  cache?:
+    | false
+    | Pick<
+        RuntimeOptions,
+        'maxEntries' | 'maxFileSize' | 'maxTotalSize' | 'maxAge'
+      >
   /**
    * Glob or regular expression relative to the deployment directory. Ignores
    * the query string.

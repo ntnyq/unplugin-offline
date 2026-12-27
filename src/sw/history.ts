@@ -132,7 +132,9 @@ export async function activate() {
   const keep = new Set(Object.values(clients))
   const obsolete = (await otherCacheKeys()).filter(key => !keep.has(key))
   const stale = (await caches.keys()).filter(
-    key => key.startsWith(`runtime:${prefix}`) && key !== `runtime:${cacheKey}`,
+    key =>
+      key.startsWith(`runtime:${prefix}`) &&
+      !key.startsWith(`runtime:${cacheKey}`),
   )
 
   await Promise.all([...obsolete, ...stale].map(key => caches.delete(key)))

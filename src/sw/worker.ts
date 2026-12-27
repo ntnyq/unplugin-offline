@@ -1,6 +1,7 @@
 import { withDownloadHeartbeat, type CacheInfo } from '../core/channel'
 import { manifestPath } from '../core/path'
 import {
+  estimateGroup,
   updateGroup,
   enqueue,
   getProgress,
@@ -194,6 +195,20 @@ async function handleDownload(action: string, route?: string) {
   return inspect()
 }
 
+/**
+ * @param data - Cache management command from a controlled page.
+ * @param port - Reply channel for progress heartbeats.
+ * @returns The final cache snapshot.
+ */
+function cacheTask(
+  data: { action: string; route?: string },
+  port: MessagePort,
+) {
+  const task = manage(data.action, data.route)
+
+  return OFFLINE_MANAGEMENT ? withDownloadHeartbeat(data, port, task) : task
+}
+
 self.addEventListener('install', event => event.waitUntil(setup()))
 self.addEventListener('activate', event => event.waitUntil(activate()))
 self.addEventListener('message', event => {
@@ -208,10 +223,10 @@ self.addEventListener('message', event => {
       return
     }
 
-    const task = manage(data.action, data.route)
-    const result = OFFLINE_MANAGEMENT
-      ? withDownloadHeartbeat(data, port, task)
-      : task
+    const result =
+      OFFLINE_MANAGEMENT && data.action === 'estimate'
+        ? estimateGroup(data.route)
+        : cacheTask(data, port)
 
     event.waitUntil(
       result.then(

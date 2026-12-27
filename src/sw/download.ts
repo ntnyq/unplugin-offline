@@ -1,12 +1,14 @@
-import type { DownloadProgress } from '../core/channel'
+import type { DownloadProgress, DownloadEstimate } from '../core/channel'
 import type { PrecacheEntry } from '../types'
 import { previousVersion, saveHistory } from './history'
+import { fetchWithRetry } from './retry'
 import {
   cacheKey,
   fetchEntry,
   notify,
   put,
   reportError,
+  storedSize,
   scope,
   valid,
 } from './storage'
@@ -100,7 +102,8 @@ async function save(
   const copy = OFFLINE_INCREMENTAL
     ? await reusableResponse(entry, batch?.previous)
     : undefined
-  const response = copy ?? (await fetchEntry(entry, signal))
+  const fetchAsset = OFFLINE_RETRY ? fetchWithRetry : fetchEntry
+  const response = copy ?? (await fetchAsset(entry, signal))
 
   signal.throwIfAborted()
   await put(cache, entry.url, response, entry.additional)
@@ -272,6 +275,41 @@ function groupFor(route?: string) {
   }
 
   return group
+}
+
+/**
+ * @param route - Full route path, or the initial manifest when omitted.
+ * @returns A read-only snapshot based on cache keys. Missing additional URLs
+ *   without declared sizes contribute zero bytes.
+ */
+export async function estimateGroup(route?: string): Promise<DownloadEstimate> {
+  const group = groupFor(route)
+  const keys = (await caches.has(cacheKey))
+    ? await (await caches.open(cacheKey)).keys()
+    : []
+  const cached = new Map(keys.map(key => [key.url, key]))
+  let downloadSize = 0
+  let reusedSize = 0
+  let missingFiles = 0
+
+  for (const entry of group) {
+    const key = cached.get(new URL(entry.url, scope.location.href).href)
+
+    if (key) {
+      reusedSize += entry.size || storedSize(key)
+    } else {
+      missingFiles++
+      downloadSize += entry.size
+    }
+  }
+
+  return {
+    totalSize: downloadSize + reusedSize,
+    downloadSize,
+    reusedSize,
+    totalFiles: group.length,
+    missingFiles,
+  }
 }
 
 /**

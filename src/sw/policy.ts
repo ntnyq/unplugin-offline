@@ -11,7 +11,8 @@ const { options, entries, routes } = scope.offlineConfig
  * The build converts configured globs to regular expressions.
  */
 const rules = OFFLINE_CUSTOM_REQUESTS
-  ? options.rules.map(rule => ({
+  ? options.rules.map((rule, index) => ({
+      cacheIndex: typeof rule.cache === 'object' ? index : undefined,
       ...rule,
       match:
         rule.pattern === undefined
@@ -79,13 +80,14 @@ export type RequestPolicy = ReturnType<typeof resolvePolicy>
 export function resolvePolicy(request: Request) {
   const rule = OFFLINE_CUSTOM_REQUESTS ? matchRule(request) : undefined
   const navigate = request.mode === 'navigate'
-  const runtime = OFFLINE_RUNTIME && matchesRuntime(request, Boolean(rule))
+  const runtime = OFFLINE_RUNTIME && matchesRuntime(request, rule)
   const entry = manifestEntry(request, navigate && runtime)
   const dynamic = runtime && !entry
   const strategy = defaultStrategy(dynamic, navigate, entry)
 
   return {
     entry,
+    cacheIndex: rule?.cacheIndex,
     dynamic,
     navigate,
     managed: [
@@ -102,11 +104,16 @@ export function resolvePolicy(request: Request) {
 
 /**
  * @param request - Request to evaluate for runtime caching.
- * @param matched - Whether an explicit request rule matched.
+ * @param rule - First matching rule, if present.
  * @returns Whether the rule, destination, or navigation settings allow runtime
  *   caching.
  */
-function matchesRuntime(request: Request, matched: boolean) {
+function matchesRuntime(request: Request, rule: ReturnType<typeof matchRule>) {
+  if (rule?.cache !== undefined) {
+    return rule.cache !== false
+  }
+
+  const matched = Boolean(rule)
   const settings = options.runtimeCaching
 
   if (settings === false) {

@@ -51,6 +51,33 @@ const plugin = Offline({
 
 `runtimeCaching.maxTotalSize` 接受非负字节数或带 B、KB、MB、GB 的字符串，按 1024 进位，默认不限。仅统计当前版本运行时缓存的解码后响应正文。单个响应超过总量或单文件上限时，浏览器仍会收到网络响应，已有缓存保持不变。写入时先清理过期项，再按最近最少使用顺序淘汰，直到同时满足数量和容量上限。
 
+## 分规则缓存
+
+```ts
+import Offline from 'unplugin-offline/vite'
+
+const plugin = Offline({
+  runtimeCaching: { mode: 'assets', maxFileSize: '2MB', maxAge: '7d' },
+  rules: [
+    { pattern: 'api/account/**', strategy: 'network-only' },
+    {
+      pattern: 'api/public/**',
+      strategy: 'network-first',
+      cache: { maxEntries: 50, maxAge: '1h' },
+    },
+    {
+      destinations: ['image'],
+      strategy: 'cache-first',
+      cache: { maxTotalSize: '30MB', maxAge: '30d' },
+    },
+  ],
+})
+```
+
+首条匹配的规则生效。省略 `cache` 时沿用全局运行时缓存。传入对象（包括 `{}`）会为该规则启用独立缓存，即使全局运行时缓存已关闭也生效。示例中，公共 API 和图片分别维护访问顺序和容量，均继承全局的 2 MB 单文件上限。可覆盖 `maxFileSize`、`maxTotalSize`、`maxEntries` 和 `maxAge`。总量上限分别应用于各缓存，所有缓存的总和可能超过全局配置的数值。
+
+`cache: false` 会跳过该规则的运行时缓存读写。预缓存清单、同源限制和作用域检查仍然生效。私有接口请使用 `network-only`。`getCacheInfo()` 和 `clearCache()` 覆盖全部规则缓存。
+
 ## 升级时保留路由
 
 默认情况下，新版本激活后需要重新下载按需路由。启用 `update.preserveRoutes` 后，安装时检查上一个已激活版本的路由清单和缓存。仅迁移旧资源全部存在且新版本仍定义的路由。若旧版工作线程未记录路由清单，本次升级跳过迁移。

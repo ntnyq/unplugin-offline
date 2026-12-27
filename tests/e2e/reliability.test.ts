@@ -1,5 +1,6 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import type { ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { build } from 'esbuild'
 import type { Page } from 'playwright'
@@ -16,15 +17,34 @@ const options: Options = {
   precache: {
     include: ['*.html', '*.js', 'fallback.txt'],
     concurrency: 1,
+    retry: { attempts: 3, delay: 15, maxDelay: '2s' },
     idleRoutes: ['idle'],
     routes: {
       idle: ['idle.txt'],
+      recover: ['recover.txt'],
+      busy: ['busy.txt'],
+      moved: ['moved.txt'],
+      missing: ['missing.txt'],
+      broken: ['broken.txt'],
+      wait: ['wait.txt'],
+      limited: ['limited.txt'],
       extra: ['extra/*.txt'],
       shared: ['extra/one.txt', 'shared.txt'],
     },
   },
   runtimeCaching: { maxEntries: 2, maxTotalSize: '26B' },
   rules: [
+    {
+      pattern: 'runtime-a*',
+      strategy: 'cache-first',
+      cache: { maxEntries: 1 },
+    },
+    {
+      pattern: 'runtime-b*',
+      strategy: 'cache-first',
+      cache: { maxTotalSize: 30, maxEntries: 3 },
+    },
+    { pattern: 'runtime-skip*', strategy: 'cache-first', cache: false },
     { pattern: 'only.txt', strategy: 'cache-only' },
     { pattern: 'online.js', strategy: 'network-only' },
     { pattern: 'slow.js', strategy: 'network-first', networkTimeout: 100 },
@@ -71,8 +91,41 @@ async function buildSite(dir: string) {
   await writeFile(join(dir, 'extra/two.txt'), 'two')
   await writeFile(join(dir, 'shared.txt'), 'shared')
   await writeFile(join(dir, 'idle.txt'), 'idle')
+  await Promise.all(
+    ['recover', 'busy', 'moved', 'missing', 'broken', 'wait', 'limited'].map(
+      name => writeFile(join(dir, `${name}.txt`), name),
+    ),
+  )
 
   return generateOffline(dir, options)
+}
+
+function retryResponse(url: string, hits: string[], response: ServerResponse) {
+  const count = hits.filter(item => item === url).length
+
+  if (url === '/recover.txt' && count <= 2) {
+    if (count === 1) {
+      response.destroy()
+    } else {
+      response.writeHead(429, { 'Retry-After': '0' }).end()
+    }
+  } else if (url === '/moved.txt') {
+    response.writeHead(302, { Location: '/redirect-target.txt' }).end()
+  } else if (url === '/busy.txt') {
+    response.writeHead(503).end()
+  } else if (url === '/missing.txt') {
+    response.writeHead(404).end()
+  } else if (url === '/broken.txt') {
+    response.end('BROKEN')
+  } else if (['/wait.txt', '/limited.txt'].includes(url)) {
+    response
+      .writeHead(429, { 'Retry-After': url === '/wait.txt' ? '2' : '60' })
+      .end()
+  } else {
+    return false
+  }
+
+  return true
 }
 
 function serve(dir: string) {
@@ -84,6 +137,10 @@ function serve(dir: string) {
     hits.push(url)
     response.setHeader('Cache-Control', 'no-cache')
 
+    if (retryResponse(url, hits, response)) {
+      return
+    }
+
     if (url === '/interrupt.js') {
       response.writeHead(200, { 'Content-Length': 100 })
       response.write('partial')
@@ -92,7 +149,7 @@ function serve(dir: string) {
       return
     }
 
-    if (url === '/slow.js' && hits.filter(item => item === url).length > 1) {
+    if (url === '/slow.js' && hits.indexOf(url) !== hits.lastIndexOf(url)) {
       setTimeout(() => response.end('too late'), 500)
     } else if (url === '/extra/pending.txt') {
       response.writeHead(200)
@@ -101,7 +158,7 @@ function serve(dir: string) {
       setTimeout(() => assets(request, response), 450)
     } else if (url === '/fresh.txt') {
       response.end(String(hits.filter(item => item === url).length))
-    } else if (url.startsWith('/runtime') || url === '/quota.txt') {
+    } else if (/^\/(?:runtime|quota\.txt$)/.test(url)) {
       response.end(url)
     } else {
       assets(request, response)
@@ -538,4 +595,169 @@ it('rejects an interrupted route migration before activation', async ({
       key.endsWith(next.version),
     ),
   ).toBe(false)
+})
+
+it('estimates shared bytes without downloading and reflects removals and clears', async ({
+  page,
+  site: { hits },
+}) => {
+  const estimate = () => page.evaluate(() => client.estimateDownload('shared'))
+  const initial = await estimate()
+
+  expect(initial).toMatchObject({
+    totalFiles: 2,
+    missingFiles: 2,
+    totalSize: 9,
+    downloadSize: 9,
+    reusedSize: 0,
+  })
+  expect(initial.availableStorage).toBeGreaterThan(0)
+  expect(hits).not.toContain('/shared.txt')
+  expect(hits).not.toContain('/extra/one.txt')
+  await page.evaluate(() => client.downloadRoute('extra'))
+  expect(await estimate()).toMatchObject({
+    missingFiles: 1,
+    downloadSize: 6,
+    reusedSize: 3,
+  })
+  await page.evaluate(() => client.downloadRoute('shared'))
+  expect(await estimate()).toMatchObject({
+    missingFiles: 0,
+    downloadSize: 0,
+    reusedSize: 9,
+  })
+  await page.evaluate(() => client.removeRoute('shared'))
+  expect(await estimate()).toMatchObject({ missingFiles: 1, downloadSize: 6 })
+  await expect(
+    page.evaluate(() => client.estimateDownload('unknown')),
+  ).rejects.toThrow('Unknown offline route')
+  expect(await page.evaluate(() => client.estimateDownload())).toMatchObject({
+    missingFiles: 0,
+    downloadSize: 0,
+  })
+  await page.evaluate(() => client.clearCache())
+  const empty = await page.evaluate(() => client.estimateDownload())
+
+  expect(empty.missingFiles).toBe(empty.totalFiles)
+  expect(empty.downloadSize).toBe(empty.totalSize)
+  expect(await page.evaluate(() => caches.keys())).toStrictEqual([])
+})
+
+it('retries network errors and throttling without counting a file twice', async ({
+  page,
+  site: { hits },
+}) => {
+  const result = await page.evaluate(() => client.downloadRoute('recover'))
+
+  expect(result.progress).toMatchObject({
+    status: 'completed',
+    completed: 1,
+    bytes: 7,
+  })
+  expect(hits.filter(url => url === '/recover.txt')).toHaveLength(3)
+})
+
+it('limits transient failures and skips permanent failures or excessive retry delays', async ({
+  page,
+  site: { hits },
+}) => {
+  await Promise.all(
+    ['busy', 'moved', 'missing', 'broken', 'limited'].map(async route => {
+      await expect(
+        page.evaluate(name => client.downloadRoute(name), route),
+      ).rejects.toThrow('Precache integrity check failed')
+      expect(hits.filter(url => url === `/${route}.txt`)).toHaveLength(
+        route === 'busy' ? 3 : 1,
+      )
+    }),
+  )
+  expect(hits).not.toContain('/redirect-target.txt')
+})
+
+it('cancels a download during Retry-After without making another attempt', async ({
+  page,
+  site: { hits },
+}) => {
+  const task = page.evaluate(() => client.downloadRoute('wait'))
+
+  await expect.poll(() => hits).toContain('/wait.txt')
+  await page.evaluate(() => client.cancelDownload())
+  expect((await task).progress?.status).toBe('cancelled')
+  expect(hits.filter(url => url === '/wait.txt')).toHaveLength(1)
+})
+
+it('isolates per-rule LRU limits and clears every runtime cache', async ({
+  page,
+}) => {
+  const read = (name: string) =>
+    page.evaluate(
+      path => fetch(path).then(r => r.text()),
+      `/runtime-${name}.txt`,
+    )
+  const paths = () =>
+    page.evaluate(async () =>
+      (await client.getCacheEntries())
+        .map(item => new URL(item.url).pathname)
+        .filter(path => path.startsWith('/runtime-'))
+        .toSorted(),
+    )
+
+  await read('a1')
+  await read('b1')
+  await read('b2')
+  await read('c1')
+  await read('skip')
+  await expect
+    .poll(paths)
+    .toStrictEqual([
+      '/runtime-a1.txt',
+      '/runtime-b1.txt',
+      '/runtime-b2.txt',
+      '/runtime-c1.txt',
+    ])
+  await read('a2')
+  await read('b3')
+  await expect
+    .poll(paths)
+    .toStrictEqual([
+      '/runtime-a2.txt',
+      '/runtime-b2.txt',
+      '/runtime-b3.txt',
+      '/runtime-c1.txt',
+    ])
+  await page.context().setOffline(true)
+  expect(await read('a2')).toBe('/runtime-a2.txt')
+  expect(await read('a1')).toBe('fallback')
+  await page.evaluate(() => client.clearCache())
+  expect(await page.evaluate(() => caches.keys())).toStrictEqual([])
+})
+
+it('enables only the explicit rule cache when global runtime caching is off', async ({
+  page,
+  site: { dir },
+}) => {
+  const next = await generateOffline(dir, { ...options, runtimeCaching: false })
+
+  await page.evaluate(() => client.checkForUpdate())
+  await page.waitForFunction(
+    version => client.getOfflineState().version === version,
+    next.version,
+  )
+  await page.reload()
+  await page.evaluate(async () => {
+    await fetch('/runtime-a1.txt')
+    await fetch('/runtime-c1.txt')
+  })
+  await page.waitForFunction(async () =>
+    (await client.getCacheEntries()).some(item =>
+      item.url.endsWith('/runtime-a1.txt'),
+    ),
+  )
+  await page.context().setOffline(true)
+  expect(
+    await page.evaluate(() => fetch('/runtime-a1.txt').then(r => r.text())),
+  ).toBe('/runtime-a1.txt')
+  expect(
+    await page.evaluate(() => fetch('/runtime-c1.txt').then(r => r.text())),
+  ).toBe('fallback')
 })

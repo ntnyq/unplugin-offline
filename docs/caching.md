@@ -55,6 +55,33 @@ The build summary and JSON report list statistics by deployment path. For exampl
 
 `runtimeCaching.maxTotalSize` accepts nonnegative bytes or strings ending in B, KB, MB, or GB in powers of 1024. The default is unlimited. Only decoded response bodies in the current version’s runtime cache count. A response exceeding either byte limit reaches the page without displacing cached entries. On writes, the worker removes expired entries first, then evicts the least recently used URLs until both count and size limits are met.
 
+## Per-rule caching
+
+```ts
+import Offline from 'unplugin-offline/vite'
+
+const plugin = Offline({
+  runtimeCaching: { mode: 'assets', maxFileSize: '2MB', maxAge: '7d' },
+  rules: [
+    { pattern: 'api/account/**', strategy: 'network-only' },
+    {
+      pattern: 'api/public/**',
+      strategy: 'network-first',
+      cache: { maxEntries: 50, maxAge: '1h' },
+    },
+    {
+      destinations: ['image'],
+      strategy: 'cache-first',
+      cache: { maxTotalSize: '30MB', maxAge: '30d' },
+    },
+  ],
+})
+```
+
+The first matching rule wins. Omit `cache` to use the global runtime cache. An object (including `{}`) enables a separate cache even if global runtime caching is off. In this example, public API responses and images have independent eviction order and capacity. Both inherit the 2 MB file limit. Override `maxFileSize`, `maxTotalSize`, `maxEntries`, and `maxAge` as needed. Each cache applies its own limits, so combined usage can exceed the configured global value.
+
+`cache: false` skips runtime reads and writes for that rule. Precache handling, same-origin checks, and scope restrictions still apply. Use `network-only` for private endpoints. Both `getCacheInfo()` and `clearCache()` include all rule caches.
+
 ## Keeping routes across updates
 
 By default, download on-demand routes again after activation. With `update.preserveRoutes`, installation checks the last activated version’s route manifests and cache. A route qualifies when all its old files are present and its path still exists. Workers that did not record route membership provide no routes to migrate.

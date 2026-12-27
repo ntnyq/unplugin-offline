@@ -15,7 +15,7 @@ export function createRuntime(key: string, rules: RuntimeConfig) {
   // Network requests can finish together. Serialize access order updates so one
   // request cannot overwrite another's timestamp.
   async function access(request?: Request, response?: Response) {
-    if (rules === false || (!response && !(await caches.has(key)))) {
+    if (!response && !(await caches.has(key))) {
       return undefined
     }
 
@@ -88,18 +88,19 @@ export function createRuntime(key: string, rules: RuntimeConfig) {
 }
 
 /**
- * `false` disables runtime caching.
+ * Limits for a single enabled runtime cache, global or rule-specific.
  */
-type RuntimeConfig = ResolvedOptions['runtimeCaching']
+type RuntimeConfig = Pick<
+  Exclude<ResolvedOptions['runtimeCaching'], false>,
+  'maxFileSize' | 'maxTotalSize' | 'maxAge' | 'maxEntries'
+>
 
 /**
  * @param rules - Limits for the current application version.
  * @returns Largest response that can fit within both byte limits.
  */
 function responseLimit(rules: RuntimeConfig) {
-  return rules === false
-    ? 0
-    : Math.min(rules.maxFileSize ?? Infinity, rules.maxTotalSize ?? Infinity)
+  return Math.min(rules.maxFileSize ?? Infinity, rules.maxTotalSize ?? Infinity)
 }
 
 /**
@@ -179,7 +180,7 @@ async function readIndex(cache: Cache, index: string) {
 async function evict(
   cache: Cache,
   timestamps: Map<string, number>,
-  rules: Exclude<RuntimeConfig, false>,
+  rules: RuntimeConfig,
   response?: Response,
 ) {
   const now = Date.now()

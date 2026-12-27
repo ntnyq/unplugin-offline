@@ -18,9 +18,11 @@
 | `precache.incremental`                                 | `true`                  | 安装时复用同一应用上一版本中摘要未变化的响应                                                                                   |
 | `precache.maxFileSize` / `maxTotalSize` / `maxEntries` | 无上限                  | `maxEntries` 接受非负安全整数。文件大小按原始字节数计算，支持数字或 B、KB、MB、GB，按 1024 进位                                |
 | `precache.routeBudgets`                                | 无上限                  | 按路由设置完整资源组的 `maxFileSize`、`maxTotalSize` 和 `maxEntries`。                                                         |
+| `precache.retry`                                       | 关闭                    | 按文件设置请求总次数、初始等待时间、退避方式和最长等待时间。详见[下载重试](./cache-management.zh-CN.md#下载重试)。             |
 | `strategy`                                             | `cache-first`           | 支持五种策略。预缓存页面与静态资源共用此策略，可通过 `rules` 覆盖                                                              |
 | `runtimeCaching`                                       | `false`                 | 支持 `'assets'`、`'same-origin'` 或运行时缓存选项对象。写入失败仍返回网络响应                                                  |
 | `runtimeCaching.maxTotalSize`                          | 无上限                  | 限制运行时缓存的解码后正文总字节数，超限时按 LRU 顺序淘汰。                                                                    |
+| `rules[].cache`                                        | 沿用全局设置            | 对象为该规则启用独立的运行时缓存，`false` 禁用该规则的运行时缓存。详见[分规则缓存](./caching.zh-CN.md#分规则缓存)。            |
 | `runtimeCaching.includeOutsideScope`                   | `false`                 | 允许 `assets` 模式缓存作用域外的同源静态资源，仍受 `destinations` 限制                                                         |
 | `navigateFallback`                                     | 存在时使用 `index.html` | 断网时先匹配实际页面或目录首页，再使用指定文件。设为 `false` 关闭回退                                                          |
 | `navigateExclude`                                      | `[]`                    | 跳过指定路径及子路径的导航，例如 `['admin']`。排除文件还需配置 `precache.exclude`                                              |

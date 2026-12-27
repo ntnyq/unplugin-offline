@@ -38,6 +38,43 @@ async function resetCache() {
 
 In browsers without Web Locks, `setUpdateBlocked` returns a rejected promise. Use the default prompt strategy in those browsers. By default, the application decides when to reload.
 
+## Estimating downloads
+
+```ts
+import { estimateDownload } from 'unplugin-offline/client'
+
+const estimate = await estimateDownload('guide')
+const { downloadSize, availableStorage, missingFiles } = estimate
+console.log(missingFiles, downloadSize, availableStorage)
+```
+
+Call `estimateDownload()` without a route to estimate restoring the initial precache. A route includes its full dependency group. An active worker with download management is required. The `minimal` preset omits management when no routes are defined. Unknown routes reject the promise.
+
+The returned `DownloadEstimate` includes `totalFiles`, `missingFiles`, `totalSize`, `reusedSize`, and `downloadSize`. Optional `availableStorage` is the browser’s estimated origin quota minus usage. All sizes are in bytes. If the storage API fails or takes longer than one second, the result omits `availableStorage`.
+
+The estimate reads current precache keys, including shared files, without network requests. Sizes refer to decoded bodies. Additional URLs without declared sizes contribute zero bytes when missing and their measured size when cached. Actual downloads verify cached contents and fetch corrupt files again.
+
+## Download retries
+
+```ts
+import Offline from 'unplugin-offline/vite'
+
+const plugin = Offline({
+  precache: {
+    retry: {
+      attempts: 3,
+      delay: '1s',
+      backoff: 'exponential',
+      maxDelay: '30s',
+    },
+  },
+})
+```
+
+Downloads make one request by default. Set `retry: {}` to use the defaults above. `attempts` counts all requests per file, including the first. Exponential backoff waits one second, then two seconds, doubling up to `maxDelay`. Use `backoff: 'fixed'` for a constant interval. Durations accept milliseconds or strings ending in `s`, `m`, or `h`. Set `maxDelay` at least as high as `delay`.
+
+Installation, upgrade migration, manual downloads, and background prefetch retry network failures, HTTP 429, and 5xx responses. The worker honors `Retry-After` in seconds or as an HTTP date. A wait above the maximum ends the download. Redirects, other HTTP errors, integrity mismatches, and cache write failures skip download retries. Pausing or cancelling interrupts the wait. Progress counts each successful file once. Failed installations leave the previous version active.
+
 ## Download controls and events
 
 ```ts

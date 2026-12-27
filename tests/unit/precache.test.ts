@@ -293,3 +293,118 @@ it('validates route, runtime and upgrade settings in JSON', () => {
     )
   }
 })
+
+it('validates retry settings and inherits runtime limits per rule', () => {
+  const options = {
+    precache: {
+      retry: { attempts: 4, delay: '0.5s', maxDelay: '2s', backoff: 'fixed' },
+    },
+    runtimeCaching: {
+      maxAge: '3d',
+      maxEntries: 10,
+      maxFileSize: '1KB',
+      maxTotalSize: '10MB',
+    },
+    rules: [
+      { strategy: 'network-first', cache: { maxEntries: 2, maxAge: '5m' } },
+      { strategy: 'cache-first', cache: false },
+      { strategy: 'network-only' },
+    ],
+  }
+
+  validateOptions(options, 'offline.json')
+  const config = resolveOptions(options)
+
+  expect(config.retry).toStrictEqual({
+    attempts: 4,
+    delay: 500,
+    maxDelay: 2000,
+    backoff: 'fixed',
+  })
+  expect(config.rules.map(rule => rule.cache)).toStrictEqual([
+    {
+      maxAge: 300000,
+      maxEntries: 2,
+      maxFileSize: 1024,
+      maxTotalSize: 10485760,
+    },
+    false,
+    undefined,
+  ])
+  expect(resolveOptions({}).retry).toBeUndefined()
+  expect(resolveOptions({ precache: { retry: {} } }).retry).toStrictEqual({
+    attempts: 3,
+    delay: 1000,
+    maxDelay: 30000,
+    backoff: 'exponential',
+  })
+})
+
+it('rejects invalid backoff, timers and rule limits', () => {
+  for (const retry of [
+    { attempts: 0 },
+    { attempts: 1.5 },
+    { delay: 0 },
+    { delay: 100, maxDelay: 99 },
+    { maxDelay: 2 ** 31 },
+  ]) {
+    expect(() => resolveOptions({ precache: { retry } })).toThrow(/retry/)
+  }
+
+  for (const invalid of [
+    { precache: { retry: { backoff: 'linear' } } },
+    { precache: { retry: { attempts: -1 } } },
+    { rules: [{ strategy: 'cache-first', cache: { maxEntries: 0 } }] },
+    { rules: [{ strategy: 'cache-first', cache: { mode: 'same-origin' } }] },
+  ]) {
+    expect(() => validateOptions(invalid, 'offline.json')).toThrow(
+      'offline.json',
+    )
+  }
+})
+
+it('omits retry timers unless configured, including in minimal builds', async () => {
+  const plain = await buildOffline(assets, { preset: 'minimal' })
+  const retry = await buildOffline(assets, {
+    preset: 'minimal',
+    precache: { retry: {} },
+  })
+
+  expect(plain.files.get('sw.js')).not.toContain('retry-after')
+  expect(retry.files.get('sw.js')).toContain('retry-after')
+  expect(retry.report.version).not.toBe(plain.report.version)
+})
+
+it('rejects malformed JavaScript settings before enabling caching or retries', () => {
+  for (const cache of [
+    null,
+    'false',
+    true,
+    [],
+    { maxEntires: 1 },
+    { maxAge: null },
+  ]) {
+    expect(() =>
+      resolveOptions({
+        // @ts-expect-error JavaScript callers can bypass the rule cache type.
+        rules: [{ strategy: 'cache-first', cache }],
+      }),
+    ).toThrow('rules[].cache')
+  }
+
+  for (const retry of [
+    false,
+    null,
+    [],
+    '3',
+    { attempts: '3' },
+    { delai: 10 },
+  ]) {
+    expect(() =>
+      resolveOptions({
+        // @ts-expect-error JavaScript callers can bypass the retry type.
+        precache: { retry },
+      }),
+    ).toThrow('precache.retry')
+  }
+})

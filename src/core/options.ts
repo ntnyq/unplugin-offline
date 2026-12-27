@@ -1,11 +1,13 @@
 import picomatch from 'picomatch'
 import type {
   Options,
+  PrecacheOptions,
   UpdateOptions,
   CacheRule,
   AssetPattern,
   RuntimeOptions,
 } from '../types'
+import { cacheLimitsSchema, retrySchema } from './cache-schema'
 import { parseDuration, parseQuantity } from './interval'
 
 /**
@@ -54,6 +56,20 @@ function runtimeOptions(options: Options) {
     rules.strategy ??
     options.strategy ??
     (offlineFirst ? 'network-first' : 'cache-first')
+
+  return {
+    strategy,
+    ...runtimeTargets(rules, offlineFirst),
+    ...runtimeLimits(rules, strategy),
+  }
+}
+
+/**
+ * @param rules - Global or per-rule runtime limits.
+ * @param strategy - Effective request strategy to validate.
+ * @returns Capacity and lifetime limits shared by both cache types.
+ */
+function runtimeLimits(rules: RuntimeOptions, strategy: CacheRule['strategy']) {
   const maxEntries = rules.maxEntries ?? null
   const maxAge =
     rules.maxAge === undefined
@@ -68,8 +84,6 @@ function runtimeOptions(options: Options) {
   checkRuntime(strategy, maxAge, maxEntries)
 
   return {
-    strategy,
-    ...runtimeTargets(rules, offlineFirst),
     maxTotalSize: runtimeSize(rules.maxTotalSize),
     maxFileSize: runtimeSize(rules.maxFileSize) ?? null,
     maxAge,
@@ -203,10 +217,10 @@ export const CACHE_STRATEGIES = [
 
 /**
  * @param rule - One request rule.
- * @param timeout - Global timeout to use when the rule omits its own.
+ * @param options - Global timeout and runtime limits inherited by the rule.
  * @returns Path regex and request conditions ready for the service worker.
  */
-function resolveRule(rule: CacheRule, timeout: Options['networkTimeout']) {
+function resolveRule(rule: CacheRule, options: Options) {
   if (!CACHE_STRATEGIES.includes(rule.strategy)) {
     throw new Error('Invalid rules strategy')
   }
@@ -218,14 +232,70 @@ function resolveRule(rule: CacheRule, timeout: Options['networkTimeout']) {
 
   return {
     strategy: rule.strategy,
+    cache: ruleCache(rule, options.runtimeCaching),
     pattern: pattern?.source,
     flags: pattern?.flags.replace('g', ''),
     extensions: rule.extensions?.map(value => value.toLowerCase()),
     destinations: rule.destinations,
     networkTimeout: parseDuration(
-      rule.networkTimeout ?? timeout,
+      rule.networkTimeout ?? options.networkTimeout,
       'networkTimeout',
     ),
+  }
+}
+
+/**
+ * @param rule - First-match policy with optional cache overrides.
+ * @param global - Global defaults for limits omitted from the rule.
+ * @returns An isolated set of limits, false to opt out, or undefined to share.
+ */
+function ruleCache(rule: CacheRule, global: Options['runtimeCaching']) {
+  if (rule.cache === undefined || rule.cache === false) {
+    return rule.cache
+  }
+
+  const result = cacheLimitsSchema.safeParse(rule.cache)
+
+  if (!result.success) {
+    throw new Error(`Invalid rules[].cache: ${result.error.message}`)
+  }
+
+  const defaults = typeof global === 'object' ? global : {}
+  const overrides = Object.fromEntries(
+    Object.entries(result.data).filter(([, value]) => value !== undefined),
+  )
+
+  return runtimeLimits({ ...defaults, ...overrides }, rule.strategy)
+}
+
+/**
+ * @param retry - Per-file retry settings, disabled when omitted.
+ * @returns A validated attempt count and timer delays in milliseconds.
+ */
+function retryOptions(retry: PrecacheOptions['retry']) {
+  if (retry === undefined) {
+    return undefined
+  }
+
+  const result = retrySchema.safeParse(retry)
+
+  if (!result.success) {
+    throw new Error(`Invalid precache.retry: ${result.error.message}`)
+  }
+
+  const { attempts = 3, backoff = 'exponential' } = retry
+  const delay = parseDuration(retry.delay ?? '1s', 'retry.delay')
+  const maxDelay = parseDuration(retry.maxDelay ?? '30s', 'retry.maxDelay')
+
+  if (maxDelay < delay) {
+    throw new Error('Invalid precache.retry: maxDelay must be at least delay')
+  }
+
+  return {
+    attempts,
+    delay,
+    maxDelay,
+    backoff,
   }
 }
 
@@ -248,6 +318,7 @@ function downloadOptions(options: Options, base: string) {
 
   return {
     concurrency,
+    retry: retryOptions(options.precache?.retry),
     idleRoutes,
   }
 }
@@ -260,9 +331,7 @@ function downloadOptions(options: Options, base: string) {
 function requestOptions(options: Options, base: string) {
   return {
     networkTimeout: parseDuration(options.networkTimeout, 'networkTimeout'),
-    rules: (options.rules ?? []).map(rule =>
-      resolveRule(rule, options.networkTimeout),
-    ),
+    rules: (options.rules ?? []).map(rule => resolveRule(rule, options)),
     fallbacks: Object.fromEntries(
       Object.entries(options.fallbacks ?? {}).map(([key, path]) => [
         key,

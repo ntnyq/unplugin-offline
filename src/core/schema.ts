@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import type { Options } from '../types'
+import { cacheLimitsSchema, retrySchema, time, size } from './cache-schema'
 import { CACHE_STRATEGIES } from './options'
 
 /**
@@ -47,19 +48,6 @@ const destination = z.enum([
 ])
 
 /**
- * Timer duration in milliseconds or a string with a unit suffix.
- */
-const time = z.union([z.int().positive(), text.regex(/^\d+(?:\.\d+)?[smh]$/)])
-
-/**
- * File size or cache budget.
- */
-const size = z.union([
-  z.int().nonnegative(),
-  text.regex(/^\d+(?:\.\d+)?(?:B|KB|MB|GB)$/),
-])
-
-/**
  * Initial precache and route group options.
  */
 const precache = z
@@ -92,6 +80,7 @@ const precache = z
         .partial(),
     ),
     incremental: z.boolean(),
+    retry: retrySchema,
     maxFileSize: size,
     maxTotalSize: size,
     maxEntries: z.int().nonnegative(),
@@ -107,14 +96,11 @@ const precache = z
 const runtime = z
   .strictObject({
     mode: z.enum(['assets', 'same-origin']),
-    maxTotalSize: size,
-    maxFileSize: size,
+    ...cacheLimitsSchema.shape,
     destinations: z.array(destination),
     navigations: z.boolean(),
     includeOutsideScope: z.boolean(),
     strategy,
-    maxAge: z.union([time, text.regex(/^\d+(?:\.\d+)?d$/)]),
-    maxEntries: z.int().positive(),
   })
   .partial()
 
@@ -170,6 +156,7 @@ const schema = z
         pattern: text.optional(),
         destinations: z.array(destination).optional(),
         networkTimeout: time.optional(),
+        cache: z.union([z.literal(false), cacheLimitsSchema]).optional(),
       }),
     ),
     runtimeCaching: z.union([

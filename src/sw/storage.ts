@@ -248,14 +248,26 @@ export async function valid(entry: PrecacheEntry, response: Response) {
 export async function fetchEntry(entry: PrecacheEntry, signal: AbortSignal) {
   const response = await fetch(entry.url, {
     cache: 'reload',
-    redirect: 'error',
+    // Manual redirects yield a non-cacheable response. With 'error', fetch
+    // rejects with the same TypeError as a transient network failure.
+    redirect: OFFLINE_RETRY ? 'manual' : 'error',
     signal,
   })
 
   if (!(await valid(entry, response))) {
-    throw new Error(
+    const error = new Error(
       `Precache integrity check failed: ${entry.url} (${response.status})`,
     )
+
+    // Keep the status and Retry-After header available without retaining a
+    // potentially large error body during the backoff interval.
+    if (OFFLINE_RETRY && response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined)
+
+      throw Object.assign(error, { response })
+    }
+
+    throw error
   }
 
   return response

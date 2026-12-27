@@ -36,7 +36,7 @@ export function parseQuantity(
  */
 export function parseDuration(
   value: Duration | undefined,
-  name: 'checkInterval' | 'networkTimeout',
+  name: 'checkInterval' | 'networkTimeout' | 'retry.delay' | 'retry.maxDelay',
 ) {
   if (value === undefined) {
     return 0

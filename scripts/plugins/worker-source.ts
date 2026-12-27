@@ -43,30 +43,7 @@ export const workerSource = {
     // Strip unused features when packaging the plugin so site builds need no
     // further esbuild calls.
     const sources = await Promise.all(
-      variants().map(
-        async ({ runtime, routes, incremental, range, management, custom }) => {
-          const { outputFiles } = await build({
-            ...buildOptions,
-            define: {
-              OFFLINE_CUSTOM_REQUESTS: String(custom),
-              // The minimal preset keeps background updates only for runtime
-              // writes or custom policies.
-              OFFLINE_REVALIDATE: String(management || runtime || custom),
-              OFFLINE_RANGE: String(range),
-              OFFLINE_MANAGEMENT: String(management),
-              OFFLINE_INCREMENTAL: String(incremental),
-              OFFLINE_ROUTES: String(routes),
-              OFFLINE_RUNTIME: String(runtime),
-            },
-            entryPoints: [id.slice(0, -'?offline'.length)],
-          })
-
-          return [
-            [runtime, routes, incremental, range, management, custom].join(),
-            outputFiles[0]?.text,
-          ]
-        },
-      ),
+      variants().map(features => compileWorker(id, features)),
     )
 
     // The variants share most of their code. Ship the compressed table in the
@@ -82,9 +59,9 @@ export const workerSource = {
       import { Buffer } from 'node:buffer'
       import { brotliDecompressSync } from 'node:zlib'
       let sources
-      export default function workerSource({runtime, routes, incremental, range, management, custom}) {
+      export default function workerSource({runtime, routes, incremental, range, management, custom, retry}) {
         sources ??= JSON.parse(brotliDecompressSync(Buffer.from('${data}', 'base64')).toString())
-        return sources[[runtime, routes, incremental, range, management, custom].join()]
+        return sources[[runtime, routes, incremental, range, management, custom, retry].join()]
       }
     `
   },
@@ -109,22 +86,60 @@ function variants() {
 
   // Group extra URLs and custom rules under one flag to limit the number of variants.
   const requests = switches.flatMap(range =>
-    switches.map(custom => ({
-      range,
-      custom,
-    })),
-  )
-
-  return base.flatMap(({ runtime, routes, incremental }) =>
-    (routes ? [true] : switches).flatMap(management =>
-      requests.map(({ range, custom }) => ({
-        runtime,
-        routes,
-        incremental,
+    switches.flatMap(custom =>
+      switches.map(retry => ({
+        retry,
         range,
-        management,
         custom,
       })),
     ),
   )
+
+  return base.flatMap(({ runtime, routes, incremental }) =>
+    (routes ? [true] : switches).flatMap(management =>
+      requests.map(({ range, custom, retry }) => ({
+        range,
+        custom,
+        retry,
+        runtime,
+        routes,
+        incremental,
+        management,
+      })),
+    ),
+  )
+}
+
+/**
+ * @param id - Worker entry with the offline loader suffix.
+ * @param features - One combination of compile-time feature switches.
+ * @returns The lookup key and its standalone worker source.
+ */
+async function compileWorker(
+  id: string,
+  features: ReturnType<typeof variants>[number],
+) {
+  const { runtime, routes, incremental, range, management, custom, retry } =
+    features
+  const { outputFiles } = await build({
+    ...buildOptions,
+    define: {
+      OFFLINE_CUSTOM_REQUESTS: String(custom),
+      // The minimal preset keeps background updates only for runtime
+      // writes or custom policies.
+      OFFLINE_REVALIDATE: String(management || runtime || custom),
+      OFFLINE_RANGE: String(range),
+      OFFLINE_MANAGEMENT: String(management),
+      OFFLINE_INCREMENTAL: String(incremental),
+      OFFLINE_ROUTES: String(routes),
+      OFFLINE_RETRY: String(retry),
+      OFFLINE_RUNTIME: String(runtime),
+    },
+    entryPoints: [id.slice(0, -'?offline'.length)],
+  })
+
+  return [
+    [runtime, routes, incremental, range, management, custom, retry].join(),
+    outputFiles[0]?.text,
+  ]
 }

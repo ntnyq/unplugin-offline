@@ -4,6 +4,11 @@
 declare const OFFLINE_RUNTIME: boolean
 
 /**
+ * Strip retry timers from workers configured for a single attempt.
+ */
+declare const OFFLINE_RETRY: boolean
+
+/**
  * Skip idle downloads and group cleanup when no routes are configured.
  */
 declare const OFFLINE_ROUTES: boolean
@@ -42,10 +47,14 @@ declare const OFFLINE_REVALIDATE: boolean
 declare module '*?offline' {
   /**
    * @param features - Flags for runtime caching, routes, incremental updates,
-   *   ranges, download management, and custom requests.
+   *   ranges, retries, download management, and custom requests.
    * @returns A standalone classic script with no external dependencies.
    */
   export default function workerSource(features: {
+    /**
+     * Include retry scheduling for transient download failures.
+     */
+    retry: boolean
     runtime: boolean
     routes: boolean
     incremental: boolean

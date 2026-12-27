@@ -66,6 +66,9 @@ it('declines cache operations and edit protection without a registration', async
   await expect(client.getCacheInfo()).rejects.toThrow(
     'No active offline worker',
   )
+  await expect(client.estimateDownload()).rejects.toThrow(
+    'No active offline worker',
+  )
   await expect(client.getDownloadProgress()).rejects.toThrow(
     'No active offline worker',
   )
@@ -363,3 +366,32 @@ it('excludes worker-only upgrade options from manual registration', async () => 
     .exclude<undefined>()
     .not.toHaveProperty('preserveRoutes')
 })
+
+it.each([
+  ['rejects', () => Promise.reject(new Error('unavailable'))],
+  ['stalls', () => new Promise<StorageEstimate>(() => {})],
+] as const)(
+  'estimates scoped route downloads when the storage API %s',
+  async (_, getQuota) => {
+    const { client, registration, page } = await browser()
+    const estimate = {
+      missingFiles: 1,
+      totalFiles: 2,
+      totalSize: 50,
+      downloadSize: 40,
+      reusedSize: 10,
+    }
+
+    Object.assign(page.navigator, {
+      storage: { estimate: getQuota },
+    })
+    registration.active.postMessage.mockImplementation((data, [port]) => {
+      expect(data).toMatchObject({ action: 'estimate', route: '/app/guide' })
+      port?.postMessage(estimate)
+    })
+    const pending = client.estimateDownload('guide')
+
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(pending).resolves.toStrictEqual(estimate)
+  },
+)

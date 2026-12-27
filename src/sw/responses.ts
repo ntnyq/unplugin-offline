@@ -19,11 +19,47 @@ import {
 const { options, fallback } = scope.offlineConfig
 
 /**
- * The runtime cache has its own limits and LRU index.
+ * Keep the global cache and each configured rule in separate LRU queues.
+ * Rule positions are stable within a version. An omitted index selects the global cache.
  */
-export const runtime = OFFLINE_RUNTIME
-  ? createRuntime(runtimeKey, options.runtimeCaching)
-  : undefined
+function runtimeCaches() {
+  const stores = new Map<number | undefined, ReturnType<typeof createRuntime>>()
+
+  if (options.runtimeCaching !== false) {
+    stores.set(undefined, createRuntime(runtimeKey, options.runtimeCaching))
+  }
+
+  if (OFFLINE_CUSTOM_REQUESTS) {
+    options.rules.forEach((rule, index) => {
+      if (typeof rule.cache === 'object') {
+        stores.set(
+          index,
+          createRuntime(`${runtimeKey}:rule:${index}`, rule.cache),
+        )
+      }
+    })
+  }
+
+  return {
+    read(index: number | undefined, request: Request) {
+      return stores.get(index)?.read(request)
+    },
+    write(index: number | undefined, request: Request, response: Response) {
+      return stores.get(index)?.write(request, response)
+    },
+    clear: () => Promise.all([...stores.values()].map(store => store.clear())),
+    async list() {
+      return (
+        await Promise.all([...stores.values()].map(store => store.list()))
+      ).flat()
+    },
+  }
+}
+
+/**
+ * Runtime cache operations for this worker version.
+ */
+export const runtime = OFFLINE_RUNTIME ? runtimeCaches() : undefined
 
 /**
  * Cached responses served during the lifetime of this worker.
@@ -45,7 +81,7 @@ export function hitCount() {
  */
 async function cached(request: Request, policy: RequestPolicy) {
   if (OFFLINE_RUNTIME && policy.dynamic) {
-    const hit = await runtime?.read(request)
+    const hit = await runtime?.read(policy.cacheIndex, request)
 
     if (hit || !policy.navigate) {
       return hit
@@ -97,7 +133,7 @@ async function update(
   }
 
   if (OFFLINE_RUNTIME && policy.dynamic && cacheable(response)) {
-    await runtime?.write(request, response)
+    await runtime?.write(policy.cacheIndex, request, response)
   } else if (policy.entry && policy.strategy === 'stale-while-revalidate') {
     if (!(await valid(policy.entry, response))) {
       throw new Error(`Precache integrity check failed: ${policy.entry.url}`)

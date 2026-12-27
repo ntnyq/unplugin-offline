@@ -178,7 +178,10 @@ function generateWorker(
   const config = payload.options
 
   return workerSource({
-    runtime: Boolean(config.runtimeCaching),
+    runtime:
+      Boolean(config.runtimeCaching) ||
+      config.rules.some(rule => Boolean(rule.cache)),
+    retry: Boolean(config.retry),
     routes,
     incremental: config.incremental,
     range: options.rangeRequests === true,
