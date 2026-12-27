@@ -35,6 +35,8 @@ const plugin = Offline({
 
 `checkOnStart` 在注册成功时检查一次，`checkOnReconnect` 在浏览器触发 `online` 时检查，`reloadOnActivate` 在已有控制器的页面切换到新版本时刷新一次，首次安装跳过刷新。三者默认关闭。设置 `eventName` 后，新版本等待激活时会在 `window` 上派发同名 `CustomEvent`，`detail` 包含 `registration` 和 `worker`。
 
+使用 [explainRequest](./debugging.zh-CN.md#缓存诊断) 查看当前 Service Worker 的缓存策略。
+
 ## 手动注册
 
 配置 `Offline({ injectRegister: false })` 后，在浏览器入口注册。主动检查间隔支持毫秒数或 `30s`、`30m`、`1h` 等字符串。手动注册时，检查、事件和刷新选项传给 `registerOffline` 的第二个参数。`strategy` 和 `syncTabs` 仍由构建配置决定。

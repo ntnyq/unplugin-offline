@@ -14,7 +14,11 @@ export function createRuntime(key: string, rules: RuntimeConfig) {
 
   // Network requests can finish together. Serialize access order updates so one
   // request cannot overwrite another's timestamp.
-  async function access(request?: Request, response?: Response) {
+  async function access(
+    request?: Request,
+    response?: Response,
+    inspect = false,
+  ) {
     if (!response && !(await caches.has(key))) {
       return undefined
     }
@@ -25,7 +29,8 @@ export function createRuntime(key: string, rules: RuntimeConfig) {
     const hit = await touch(cache, timestamps, request, response)
     const evicted = await evict(cache, timestamps, rules, response)
 
-    if (hit || response || evicted.length) {
+    // Inspection changes only the in-memory index, preserving stored LRU order.
+    if (!inspect && (hit || response || evicted.length)) {
       await Promise.all(
         evicted.map(url => cache.delete(url, { ignoreVary: true })),
       )
@@ -47,7 +52,9 @@ export function createRuntime(key: string, rules: RuntimeConfig) {
   }
 
   return {
-    read: (request: Request) => run(() => access(request)),
+    read(request: Request, inspect = false) {
+      return run(() => access(request, undefined, inspect))
+    },
     write(request: Request, response: Response) {
       return run(async () => {
         const limit = responseLimit(rules)
@@ -75,13 +82,7 @@ export function createRuntime(key: string, rules: RuntimeConfig) {
       return run(async () => {
         await access()
 
-        if (!(await caches.has(key))) {
-          return []
-        }
-
-        const cache = await caches.open(key)
-
-        return (await cache.keys()).filter(request => request.url !== index)
+        return listResponses(key, index)
       })
     },
   }
@@ -262,4 +263,19 @@ async function touch(
   }
 
   return hit
+}
+
+/**
+ * @param key - Cache for the selected rule or global runtime policy.
+ * @param index - Internal key excluded from resource lists.
+ * @returns Stored request keys without recreating a cleared cache.
+ */
+async function listResponses(key: string, index: string) {
+  if (!(await caches.has(key))) {
+    return []
+  }
+
+  const cache = await caches.open(key)
+
+  return (await cache.keys()).filter(request => request.url !== index)
 }

@@ -7,8 +7,7 @@ import { createMatcher, routeUrl } from './options'
  * @param groups - Map of routes to entry files.
  * @param base - Deployment base path.
  * @param chunks - Chunk and asset relationships supplied by the bundler.
- * @returns Downloadable file names by route, visiting each file once even in
- *   cycles.
+ * @returns Route groups, entry files and parsed references for diagnostics.
  */
 export async function collectRoutes(
   assets: Map<string, Asset>,
@@ -17,7 +16,8 @@ export async function collectRoutes(
   chunks = new Map<string, string[]>(),
 ) {
   const result = new Map<string, string[]>()
-  const graph = new Map<string, string[]>()
+  const graph = new Map<string, Awaited<ReturnType<typeof readImports>>>()
+  const roots = new Set<string>()
 
   const definitions = Object.entries(groups ?? {}).toSorted(([a], [b]) =>
     a < b ? -1 : 1,
@@ -27,6 +27,8 @@ export async function collectRoutes(
     const url = routeUrl(base, route)
     const match = createMatcher(patterns)
     const files = new Set([...assets.keys()].filter(file => match(file)))
+
+    files.forEach(file => roots.add(file))
 
     if (!files.size || result.has(url)) {
       throw new Error(`Empty or duplicate offline route: ${route}`)
@@ -41,9 +43,10 @@ export async function collectRoutes(
 
       graph.set(name, imports)
 
-      for (const dependency of [...imports, ...(chunks.get(name) ?? [])].filter(
-        item => assets.has(item),
-      )) {
+      for (const dependency of [
+        ...imports.files,
+        ...(chunks.get(name) ?? []),
+      ].filter(item => assets.has(item))) {
         files.add(dependency)
       }
     }
@@ -51,22 +54,30 @@ export async function collectRoutes(
     result.set(url, [...files].toSorted())
   }
 
-  return result
+  return {
+    groups: result,
+    graph,
+    roots,
+  }
 }
 
 /**
  * @param name - Output file name of the module.
  * @param assets - File map local to this analysis.
  * @param base - Deployment base path.
- * @returns Local dependencies of the module.
+ * @returns Resolved file names, external URLs and computed imports.
  */
-async function readImports(
+export async function readImports(
   name: string,
   assets: Map<string, Asset>,
   base: string,
 ) {
   if (!/\.(?:m?js|css|html?)$/i.test(name)) {
-    return []
+    return {
+      files: [],
+      external: [],
+      computed: [],
+    }
   }
 
   const asset = assets.get(name)
@@ -75,7 +86,7 @@ async function readImports(
     throw new Error(`Missing module: ${name}`)
   }
 
-  // Only route dependency analysis needs the CSS and JavaScript parsers.
+  // Only dependency analysis needs the CSS and JavaScript parsers.
   const { parseDependencies } = await import('./dependencies').catch(
     (err: unknown) => {
       if (
@@ -85,7 +96,7 @@ async function readImports(
         /['"](?:css-tree|es-module-lexer)['"]/.test(err.message)
       ) {
         throw new Error(
-          'precache.routes requires optional parsers. Run pnpm add -D css-tree@^3.2.1 es-module-lexer@^3.0.6',
+          'Dependency analysis for precache.routes or diagnostics requires optional parsers. Run pnpm add -D css-tree@^3.2.1 es-module-lexer@^3.0.6',
           { cause: err },
         )
       }

@@ -41,8 +41,8 @@ function runtimeCaches() {
   }
 
   return {
-    read(index: number | undefined, request: Request) {
-      return stores.get(index)?.read(request)
+    read(index: number | undefined, request: Request, inspect = false) {
+      return stores.get(index)?.read(request, inspect)
     },
     write(index: number | undefined, request: Request, response: Response) {
       return stores.get(index)?.write(request, response)
@@ -89,11 +89,7 @@ async function cached(request: Request, policy: RequestPolicy) {
     // A dynamic page miss can still fall back to a precached directory index.
   }
 
-  const page =
-    OFFLINE_RUNTIME && policy.navigate
-      ? entryByUrl.get(staticKey(request))
-      : undefined
-  const entry = policy.entry ?? page
+  const entry = lookupEntry(request, policy)
 
   return entry ? caches.match(entry.url, { cacheName: cacheKey }) : undefined
 }
@@ -342,4 +338,18 @@ async function legacyResponse(event: FetchEvent) {
   }
 
   return caches.match(key, { cacheName })
+}
+
+/**
+ * @param request - GET request evaluated by the fetch or inspection handler.
+ * @param policy - Resolved policy after runtime lookup.
+ * @returns The manifest entry or a directory index for a navigation miss.
+ */
+export function lookupEntry(request: Request, policy: RequestPolicy) {
+  const page =
+    OFFLINE_RUNTIME && policy.navigate
+      ? entryByUrl.get(staticKey(request))
+      : undefined
+
+  return policy.entry ?? page
 }

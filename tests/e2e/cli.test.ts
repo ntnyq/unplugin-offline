@@ -109,3 +109,51 @@ it('writes upgrade reports and captures screenshots and traces on failure', asyn
     (await readFile(join(dir, 'chromium-trace.zip'))).length,
   ).toBeGreaterThan(0)
 })
+
+it('writes standalone HTML and JSON for failed dependency checks without changing the site', async ({
+  root,
+}) => {
+  const site = join(root, 'dist')
+  const config = join(root, 'offline.json')
+  const html = join(root, 'reports', 'build.html')
+
+  await mkdir(site)
+  await writeFile(join(site, 'index.html'), '<img src="missing.png">')
+  await writeFile(
+    config,
+    JSON.stringify({ diagnostics: { missingDependencies: 'error' } }),
+  )
+  const run = () =>
+    spawnSync(
+      process.execPath,
+      [
+        'dist/cli.mjs',
+        'report',
+        site,
+        '--config',
+        config,
+        '--json',
+        '--html',
+        html,
+      ],
+      { encoding: 'utf8' },
+    )
+  const failure = run()
+
+  expect(failure.status).toBe(1)
+  expect(JSON.parse(failure.stdout)).toMatchObject({
+    diagnostics: [{ chain: ['index.html', 'missing.png'] }],
+  })
+  expect(await readFile(html, 'utf8')).toContain('Missing offline dependency')
+  await writeFile(join(site, 'missing.png'), 'data')
+  expect(run().status).toBe(0)
+  expect(await readFile(html, 'utf8')).not.toContain(
+    'Missing offline dependency',
+  )
+  await writeFile(html, 'custom')
+  expect(run().stderr).toContain('Refusing to overwrite')
+  expect(await readFile(html, 'utf8')).toBe('custom')
+  await expect(readFile(join(site, 'sw.js'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  })
+})

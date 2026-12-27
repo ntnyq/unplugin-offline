@@ -69,18 +69,22 @@ function hasChunks(
  * @param graph - Bundler dependency graph or chunk map from a previous build in
  *   this directory.
  * @param groups - Asset groups after applying exclusions.
- * @returns Chunk relationships reachable from routes, sorted by file name for
+ * @param inspect - Preserve links to excluded outputs for directory diagnostics.
+ * @returns Chunk relationships used by this build, sorted by file name for
  *   reproducible versions.
  */
 export function routeChunks(
   graph: Map<string, string[]>,
   groups: Map<string, string[]>,
+  inspect = false,
 ) {
   const files = new Set([...groups.values()].flat())
+  const sources = inspect ? graph.keys() : files
   const chunks = new Map<string, string[]>()
 
-  for (const file of [...files].toSorted()) {
-    const imports = graph.get(file)?.filter(item => files.has(item)) ?? []
+  for (const file of [...sources].toSorted()) {
+    const imports =
+      graph.get(file)?.filter(item => inspect || files.has(item)) ?? []
 
     if (imports.length) {
       chunks.set(file, [...new Set(imports)].toSorted())

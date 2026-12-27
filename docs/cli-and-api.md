@@ -18,6 +18,17 @@ pnpm exec unplugin-offline check dist --base /docs/ --max-total-size 10MB
 
 All four commands accept `--config offline.json`. Keep the file outside the output directory and use the same options as the plugin. The CLI validates field names, types, and nested options. Errors include the filename and field path. Command-line flags take precedence. Other flags include `--cache-name`, `--sw`, `--no-inject`, and `--max-file-size`.
 
+## HTML build reports
+
+Set `report: 'html'` to generate `offline-report.html`. The plugin reserves this filename, excludes it from the precache and replaces only marked reports. For a CI artifact outside the site, pass `--html` to `report`, `check` or a successful `generate`. Both `report` and `check` write the artifact even on budget or dependency failures. `--json` still prints JSON to stdout.
+
+```sh
+pnpm exec unplugin-offline report dist --config offline.json --html artifacts/build.html
+pnpm exec unplugin-offline check dist --previous previous.json --html artifacts/check.html --json
+```
+
+Open the standalone file offline. The treemap shows up to 32 largest resources by known bytes. Totals count each URL once across initial and on-demand caches. Tables show route sharing, budget usage, identical local files, exclusions and [dependency findings](./debugging.md#dependency-checks). With `--previous`, the report compares initial bytes and estimates download and reuse.
+
 ## Node.js API
 
 Preview the manifest with `reportOffline`, check the budget, and call `generateOffline` to write the files. Run `checkOffline` with the same options to validate the result. For assets already in memory, use `buildOffline` directly.

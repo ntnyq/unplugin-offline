@@ -1,4 +1,8 @@
-import { withDownloadHeartbeat, type CacheInfo } from '../core/channel'
+import {
+  withDownloadHeartbeat,
+  type CacheInfo,
+  type RequestExplanation,
+} from '../core/channel'
 import { manifestPath } from '../core/path'
 import {
   estimateGroup,
@@ -10,9 +14,9 @@ import {
   stop,
 } from './download'
 import { activate, clearVersions } from './history'
-import { entryByUrl } from './policy'
+import { entryByUrl, resolvePolicy } from './policy'
 import { singleRange } from './range'
-import { hitCount, respond, runtime } from './responses'
+import { hitCount, respond, runtime, lookupEntry } from './responses'
 import {
   cacheKey,
   notify,
@@ -198,12 +202,16 @@ async function handleDownload(action: string, route?: string) {
 /**
  * @param data - Cache management command from a controlled page.
  * @param port - Reply channel for progress heartbeats.
- * @returns The final cache snapshot.
+ * @returns A download estimate or the final cache snapshot.
  */
 function cacheTask(
   data: { action: string; route?: string },
   port: MessagePort,
 ) {
+  if (OFFLINE_MANAGEMENT && data.action === 'estimate') {
+    return estimateGroup(data.route)
+  }
+
   const task = manage(data.action, data.route)
 
   return OFFLINE_MANAGEMENT ? withDownloadHeartbeat(data, port, task) : task
@@ -223,10 +231,17 @@ self.addEventListener('message', event => {
       return
     }
 
-    const result =
-      OFFLINE_MANAGEMENT && data.action === 'estimate'
-        ? estimateGroup(data.route)
-        : cacheTask(data, port)
+    if (data.action === 'explain') {
+      if (OFFLINE_DIAGNOSTICS) {
+        event.waitUntil(explainMessage(data, port))
+      } else {
+        port.postMessage({ error: 'Enable diagnostics.requests' })
+      }
+
+      return
+    }
+
+    const result = cacheTask(data, port)
 
     event.waitUntil(
       result.then(
@@ -262,11 +277,7 @@ self.addEventListener('fetch', event => {
   if (request.mode === 'navigate') {
     const path = manifestPath(new URL(request.url).pathname, options.base)
 
-    if (
-      options.navigateExclude.some(
-        route => path === route || path.startsWith(`${route}/`),
-      )
-    ) {
+    if (excludedNavigation(path)) {
       return
     }
 
@@ -288,9 +299,11 @@ self.addEventListener('fetch', event => {
  * @param data - Message from any same-origin page.
  * @returns Whether the message requests a recognized cache operation.
  */
-function isCacheMessage(
-  data: unknown,
-): data is { action: string; route?: string } {
+function isCacheMessage(data: unknown): data is {
+  action: string
+  route?: string
+  destination?: RequestDestination
+} {
   return (
     typeof data === 'object' &&
     data !== null &&
@@ -313,4 +326,127 @@ function handlesRange(request: Request) {
   return (
     !request.headers.has('range') || (OFFLINE_RANGE && singleRange(request))
   )
+}
+
+/**
+ * @param path - Normalized navigation path including the deployment prefix.
+ * @returns Whether the browser should handle this navigation directly.
+ */
+function excludedNavigation(path: string) {
+  return options.navigateExclude.some(
+    route => path === route || path.startsWith(`${route}/`),
+  )
+}
+
+/**
+ * @param url - Absolute URL of a simulated full GET.
+ * @param destination - Browser resource type, with document indicating navigation.
+ * @returns Active version policy and availability without changing cache state.
+ */
+async function explain(
+  url: string,
+  destination: RequestDestination,
+): Promise<RequestExplanation> {
+  const request = new Request(url)
+
+  // RequestInit cannot set destination or navigate mode. Shadow those fields
+  // for the same policy functions used by the fetch listener.
+  Object.defineProperties(request, {
+    destination: { value: destination },
+    mode: { value: destination === 'document' ? 'navigate' : request.mode },
+  })
+  const result: RequestExplanation = {
+    url: request.url,
+    ruleIndex: null,
+    strategy: null,
+    cache: null,
+    cacheKey: null,
+    hit: false,
+    reason: 'unmanaged',
+  }
+
+  if (!eligible(request)) {
+    result.reason =
+      request.url === self.location.href ? 'worker-script' : 'outside-scope'
+
+    return result
+  }
+
+  if (
+    request.mode === 'navigate' &&
+    excludedNavigation(manifestPath(new URL(url).pathname, options.base))
+  ) {
+    result.reason = 'navigation-excluded'
+
+    return result
+  }
+
+  const policy = resolvePolicy(request)
+
+  if (!policy.managed) {
+    return result
+  }
+
+  result.ruleIndex = policy.rule?.index ?? null
+  result.strategy = policy.strategy
+
+  if (policy.strategy === 'network-only') {
+    result.reason = 'network-only'
+
+    return result
+  }
+
+  return inspectPolicy(request, policy, result)
+}
+
+/**
+ * @param request - Simulated GET with the requested destination.
+ * @param policy - Same rule and cache selection as the fetch handler.
+ * @param initial - Explanation with scope and strategy already resolved.
+ * @returns Cache key and availability for the current build.
+ */
+async function inspectPolicy(
+  request: Request,
+  policy: ReturnType<typeof resolvePolicy>,
+  initial: RequestExplanation,
+) {
+  const result = { ...initial }
+
+  if (policy.dynamic) {
+    result.cache = 'runtime'
+    result.cacheKey = request.url
+    result.hit = Boolean(await runtime?.read(policy.cacheIndex, request, true))
+  }
+
+  // On a dynamic navigation miss the fetch handler also tries the static page.
+  const entry = lookupEntry(request, policy)
+
+  if (!result.hit && entry) {
+    result.cache = 'precache'
+    result.cacheKey = new URL(entry.url, self.location.href).href
+    result.hit = Boolean(await caches.match(entry.url, { cacheName: cacheKey }))
+  }
+
+  result.reason = result.cache ? 'cache-miss' : 'no-cache'
+
+  if (result.hit) {
+    result.reason = 'cache-hit'
+  }
+
+  return result
+}
+
+/**
+ * @param data - URL and destination from the client.
+ * @param port - Dedicated reply channel.
+ */
+async function explainMessage(
+  data: { route?: string; destination?: RequestDestination },
+  port: MessagePort,
+) {
+  try {
+    port.postMessage(await explain(data.route ?? '', data.destination ?? ''))
+  } catch (error) {
+    port.postMessage({ error: String(error) })
+  }
 }

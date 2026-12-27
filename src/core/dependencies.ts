@@ -31,14 +31,25 @@ function cssUrls(source: string, context = 'stylesheet') {
 
 /**
  * @param source - External or inline module source.
+ * @param computed - Collector for unresolved import expressions.
  * @param file - Output path to include in parse errors.
- * @returns Local paths from static imports and dynamic imports with literal
+ * @returns URL references from static imports and dynamic imports with literal
  *   specifiers.
  */
-function imports(source: string, file: string) {
-  return parseScript(source, file)[0].flatMap(({ specifier }) =>
-    specifier != null && /^(?:\.{1,2}\/|\/)/.test(specifier) ? [specifier] : [],
-  )
+function imports(source: string, file: string, computed: string[]) {
+  return parseScript(source, file)[0].flatMap(item => {
+    const { specifier } = item
+
+    if (item.type === 'dynamic' && (specifier === undefined || item.glob)) {
+      computed.push(source.slice(item.importStart, item.importEnd))
+
+      return []
+    }
+
+    return specifier != null && /^(?:\.{1,2}\/|\/|https?:)/i.test(specifier)
+      ? [specifier]
+      : []
+  })
 }
 
 /**
@@ -77,13 +88,15 @@ function srcsetUrls(source: string) {
  * @param file - Relative path of the output file.
  * @param source - Build output content.
  * @param base - Deployment base path.
- * @returns Names of same-origin assets within the deployment directory.
+ * @returns Local files, external resources and computed imports.
  */
 export async function parseDependencies(
   file: string,
   source: string,
   base: string,
 ) {
+  const computed: string[] = []
+  const external: string[] = []
   const root = new URL(base, 'https://offline.invalid')
   const parent = new URL(base + encodePath(file), root)
   const paths: string[] = []
@@ -99,7 +112,7 @@ export async function parseDependencies(
         href ??= node.attrs.find(attr => attr.name === 'href')?.value
       }
 
-      paths.push(...elementPaths(node, file))
+      paths.push(...elementPaths(node, file, computed))
     })
 
     if (href !== undefined && URL.canParse(href, parent)) {
@@ -107,20 +120,25 @@ export async function parseDependencies(
     }
   } else {
     await init()
-    paths.push(...imports(source, file))
+    paths.push(...imports(source, file, computed))
   }
 
-  return paths.flatMap(path => localFile(path, parent, root))
+  return {
+    files: paths.flatMap(path => localFile(path, parent, root, external)),
+    computed,
+    external,
+  }
 }
 
 /**
  * @param path - URL from HTML, a module, or a stylesheet.
  * @param parent - Document base URL or external file URL.
+ * @param external - Collector for HTTP references outside the base.
  * @param root - Deployment root of the site.
  * @returns The local file name, skipping external URLs and encoded path
  *   separators.
  */
-function localFile(path: string, parent: URL, root: URL) {
+function localFile(path: string, parent: URL, root: URL, external: string[]) {
   if (!path || path.startsWith('#') || !URL.canParse(path, parent)) {
     return []
   }
@@ -128,6 +146,12 @@ function localFile(path: string, parent: URL, root: URL) {
   const url = new URL(path, parent)
 
   if (url.origin !== root.origin || !url.pathname.startsWith(root.pathname)) {
+    if (url.protocol === 'https:' || url.protocol === 'http:') {
+      external.push(
+        url.origin === root.origin ? url.pathname + url.search : url.href,
+      )
+    }
+
     return []
   }
 
@@ -140,15 +164,25 @@ function localFile(path: string, parent: URL, root: URL) {
 }
 
 /**
+ * @param computed - Collector for unresolved inline imports.
  * @param node - HTML element.
  * @param file - HTML file containing the inline module.
  * @returns URLs that may resolve to local build outputs.
  */
-function elementPaths(node: DefaultTreeAdapterMap['element'], file: string) {
+function elementPaths(
+  node: DefaultTreeAdapterMap['element'],
+  file: string,
+  computed: string[],
+) {
   const paths: string[] = []
   const attrs = Object.fromEntries(
     node.attrs.map(attr => [attr.name, attr.value]),
   )
+
+  // Previous registration markup may be removed or replaced during this build.
+  if (node.tagName === 'script' && 'data-unplugin-offline' in attrs) {
+    return []
+  }
 
   if (
     node.tagName === 'link' &&
@@ -171,7 +205,7 @@ function elementPaths(node: DefaultTreeAdapterMap['element'], file: string) {
 
   return paths.concat(
     mediaPaths(node.tagName, attrs),
-    inlinePaths(node, attrs, file),
+    inlinePaths(node, attrs, file, computed),
   )
 }
 
@@ -203,6 +237,7 @@ function mediaPaths(tag: string, attrs: Record<string, string>) {
 }
 
 /**
+ * @param computed - Collector for unresolved inline imports.
  * @param node - HTML element that may contain styles or a module.
  * @param attrs - Element attributes.
  * @param file - Source file containing the inline module.
@@ -212,6 +247,7 @@ function inlinePaths(
   node: DefaultTreeAdapterMap['element'],
   attrs: Record<string, string>,
   file: string,
+  computed: string[],
 ) {
   const module =
     node.tagName === 'script' &&
@@ -226,5 +262,5 @@ function inlinePaths(
     .map(child => ('value' in child ? child.value : ''))
     .join('')
 
-  return module ? imports(text, file) : cssUrls(text)
+  return module ? imports(text, file, computed) : cssUrls(text)
 }

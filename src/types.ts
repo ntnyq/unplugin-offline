@@ -286,12 +286,15 @@ export interface Options {
    */
   update?: UpdateOptions | 'auto' | 'prompt'
   /**
-   * Print a build summary or write `offline-report.json` to the output
-   * directory.
+   * Enable selected build checks or request inspection.
+   */
+  diagnostics?: DiagnosticsOptions
+  /**
+   * Print a summary or emit offline-report.json or offline-report.html.
    *
    * @default false
    */
-  report?: boolean | 'json'
+  report?: boolean | 'json' | 'html'
 }
 
 /**
@@ -384,6 +387,10 @@ export interface PrecacheEntry {
  * Analysis results for build logs and CI checks.
  */
 export interface OfflineReport {
+  /**
+   * Findings when static diagnostics are enabled.
+   */
+  diagnostics?: DependencyDiagnostic[]
   /**
    * Cache version derived from the manifest and runtime behavior.
    */
@@ -581,4 +588,54 @@ export interface CacheRule {
    * Override the global network timeout. Numbers represent milliseconds.
    */
   networkTimeout?: Duration
+}
+
+/**
+ * Build checks are independent and disabled unless a severity is supplied.
+ */
+export interface DiagnosticsOptions {
+  /**
+   * Local dependencies absent from the offline manifest.
+   */
+  missingDependencies?: 'warn' | 'error'
+  /**
+   * HTTP resources outside the deployment base.
+   */
+  externalResources?: 'warn' | 'error'
+  /**
+   * Imports with a computed module specifier.
+   */
+  dynamicImports?: 'warn' | 'error'
+  /**
+   * Initial files unreachable from HTML, required files and route roots.
+   */
+  unreachableAssets?: 'warn' | 'error'
+  /**
+   * Include read-only request inspection in the generated worker.
+   *
+   * @default false
+   */
+  requests?: boolean
+}
+
+/**
+ * One static analysis finding with an output-relative reference chain.
+ */
+export interface DependencyDiagnostic {
+  /**
+   * Configuration key that enabled the check.
+   */
+  code: Exclude<keyof DiagnosticsOptions, 'requests'>
+  /**
+   * Only errors block generation.
+   */
+  severity: 'warn' | 'error'
+  /**
+   * Reference path ending with the problematic file, URL or expression.
+   */
+  chain: string[]
+  /**
+   * Reason for the finding, including any matching filter.
+   */
+  reason: string
 }

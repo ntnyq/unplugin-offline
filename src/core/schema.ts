@@ -15,6 +15,11 @@ const text = z.string().min(1)
 const list = z.array(text)
 
 /**
+ * Build diagnostic severities. Omitted checks are disabled.
+ */
+const severity = z.enum(['warn', 'error'])
+
+/**
  * Restrict strategies and destinations to known values so typos cannot silently
  * disable rules.
  */
@@ -183,7 +188,16 @@ const schema = z
         })
         .partial(),
     ]),
-    report: z.union([z.boolean(), z.literal('json')]),
+    diagnostics: z
+      .strictObject({
+        missingDependencies: severity,
+        externalResources: severity,
+        dynamicImports: severity,
+        unreachableAssets: severity,
+        requests: z.boolean(),
+      })
+      .partial(),
+    report: z.union([z.boolean(), z.enum(['json', 'html'])]),
   })
   .partial()
 

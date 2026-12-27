@@ -1,3 +1,4 @@
+import type { CacheStrategy } from '../types'
 import { manifestPath } from './path'
 
 /**
@@ -75,11 +76,27 @@ export interface DownloadEstimate {
 }
 
 /**
+ * Successful responses to worker cache commands.
+ */
+type CacheResult =
+  | RequestExplanation
+  | DownloadEstimate
+  | CacheInfo
+  | Pick<CacheInfo, 'progress'>
+
+/**
  * @param worker - Active worker for the current registration.
  * @param action - Cache query, cleanup, or download operation.
- * @param route - Route path including the deployment prefix.
- * @returns The requested estimate, progress, or cache snapshot.
+ * @param route - Route path or absolute URL for inspection.
+ * @param destination - Browser request type for inspection.
+ * @returns The request explanation, estimate, progress, or cache snapshot.
  */
+export function sendCacheAction(
+  worker: ServiceWorker,
+  action: 'explain',
+  route: string,
+  destination: RequestDestination,
+): Promise<RequestExplanation>
 export function sendCacheAction(
   worker: ServiceWorker,
   action: 'estimate',
@@ -96,12 +113,11 @@ export function sendCacheAction(
 ): Promise<CacheInfo>
 export function sendCacheAction(
   worker: ServiceWorker,
-  action: CacheAction | 'progress' | 'estimate',
+  action: CacheAction | 'progress' | 'estimate' | 'explain',
   route?: string,
+  destination?: RequestDestination,
 ) {
-  return new Promise<
-    DownloadEstimate | CacheInfo | Pick<CacheInfo, 'progress'>
-  >((resolve, reject) => {
+  return new Promise<CacheResult>((resolve, reject) => {
     const { port1, port2 } = new MessageChannel()
     const heartbeat = action === 'download' || action === 'resume'
     const timeout = heartbeat ? DOWNLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS
@@ -118,11 +134,7 @@ export function sendCacheAction(
       'message',
       (
         event: MessageEvent<
-          | DownloadEstimate
-          | CacheInfo
-          | Pick<CacheInfo, 'progress'>
-          | { error: string }
-          | { heartbeat: true }
+          CacheResult | { error: string } | { heartbeat: true }
         >,
       ) => {
         if ('heartbeat' in event.data) {
@@ -139,6 +151,8 @@ export function sendCacheAction(
 
         if ('error' in event.data) {
           reject(new Error(event.data.error))
+        } else if (action === 'explain' && !('reason' in event.data)) {
+          reject(new Error('Enable diagnostics.requests in the active worker'))
         } else {
           resolve(event.data)
         }
@@ -146,7 +160,13 @@ export function sendCacheAction(
     )
     port1.start()
     worker.postMessage(
-      { type: 'unplugin-offline:cache', action, route, heartbeat },
+      {
+        type: 'unplugin-offline:cache',
+        action,
+        route,
+        heartbeat,
+        ...(action === 'explain' ? { destination } : {}),
+      },
       [port2],
     )
   })
@@ -259,4 +279,46 @@ export function cacheTarget(
     worker: current.active,
     path: route === undefined ? undefined : routePath(route, current.scope),
   }
+}
+
+/**
+ * Current-version lookup for a simulated GET, without a network request.
+ */
+export interface RequestExplanation {
+  /**
+   * Absolute request URL without a fragment.
+   */
+  url: string
+  /**
+   * First matching rule, zero-based, or null for the default policy.
+   */
+  ruleIndex: number | null
+  /**
+   * Effective strategy, or null when the worker bypasses the request.
+   */
+  strategy: CacheStrategy | null
+  /**
+   * Selected cache, or null when reads are disabled.
+   */
+  cache: 'precache' | 'runtime' | null
+  /**
+   * Absolute lookup key, including any query retained by the policy.
+   */
+  cacheKey: string | null
+  /**
+   * Whether a matching response is available now.
+   */
+  hit: boolean
+  /**
+   * Outcome of the scope, strategy and cache checks.
+   */
+  reason:
+    | 'outside-scope'
+    | 'worker-script'
+    | 'navigation-excluded'
+    | 'unmanaged'
+    | 'network-only'
+    | 'cache-hit'
+    | 'cache-miss'
+    | 'no-cache'
 }

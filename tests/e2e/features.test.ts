@@ -17,6 +17,12 @@ const options: Options = {
   base: '/app/',
   runtimeCaching: { maxAge: '2s', maxEntries: 1 },
   importScripts: ['extension.js'],
+  diagnostics: { requests: true },
+  navigateExclude: ['admin'],
+  rules: [
+    { pattern: 'secret/**', strategy: 'network-only' },
+    { pattern: 'a.js', destinations: ['script'], strategy: 'cache-first' },
+  ],
   precache: {
     include: ['index.html', 'extension.js', 'client.js'],
     routes: { '/news': ['news.js'] },
@@ -313,4 +319,60 @@ it('notifies ready subscribers immediately and again only after restoring the pr
   })
 
   expect(result.versions).toStrictEqual([result.version, result.version])
+})
+
+it('explains current GET policies without downloading resources or counting hits', async ({
+  page,
+}) => {
+  const inspect = (url: string, destination: RequestDestination = 'script') =>
+    page.evaluate(
+      ([path, type]: [string, RequestDestination]) =>
+        offlineClient.explainRequest(path, type),
+      [url, destination] as [string, RequestDestination],
+    )
+  const before = await page.evaluate(() => offlineClient.getCacheInfo())
+
+  expect(await inspect('client.js?v=1#test')).toMatchObject({
+    cache: 'precache',
+    hit: true,
+    cacheKey: new URL('client.js', page.url()).href,
+  })
+  expect(await inspect('./', 'document')).toMatchObject({
+    cache: 'precache',
+    hit: true,
+  })
+  expect(await inspect('admin/settings', 'document')).toMatchObject({
+    reason: 'navigation-excluded',
+    strategy: null,
+  })
+  expect(await inspect('secret/test')).toMatchObject({
+    reason: 'network-only',
+    ruleIndex: 0,
+    hit: false,
+  })
+  expect(await inspect('https://external.test/a')).toMatchObject({
+    reason: 'outside-scope',
+  })
+  expect(await inspect('details.js')).toMatchObject({
+    cache: 'precache',
+    reason: 'cache-miss',
+  })
+  expect(await inspect('a.js')).toMatchObject({
+    cache: 'runtime',
+    ruleIndex: 1,
+    strategy: 'cache-first',
+    hit: false,
+  })
+  expect(await page.evaluate(() => offlineClient.getCacheInfo())).toStrictEqual(
+    before,
+  )
+  await page.addScriptTag({ url: '/app/a.js' })
+  await expect
+    .poll(() => inspect('a.js'))
+    .toMatchObject({ cache: 'runtime', reason: 'cache-hit' })
+  await page.evaluate(() => offlineClient.downloadRoute('news'))
+  expect(await inspect('details.js')).toMatchObject({
+    cache: 'precache',
+    hit: true,
+  })
 })

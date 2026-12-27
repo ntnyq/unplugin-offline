@@ -12,6 +12,7 @@ const { options, entries, routes } = scope.offlineConfig
  */
 const rules = OFFLINE_CUSTOM_REQUESTS
   ? options.rules.map((rule, index) => ({
+      index,
       cacheIndex: typeof rule.cache === 'object' ? index : undefined,
       ...rule,
       match:
@@ -87,6 +88,7 @@ export function resolvePolicy(request: Request) {
 
   return {
     entry,
+    rule,
     cacheIndex: rule?.cacheIndex,
     dynamic,
     navigate,

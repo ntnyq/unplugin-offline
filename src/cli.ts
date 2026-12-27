@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 
+import { mkdir, writeFile, readFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import process from 'node:process'
 import { parseArgs } from 'node:util'
 import { checkOffline, generateOffline, reportOffline } from './core'
+import { HTML_MARKER, renderBuildReport } from './core/build-report'
 import { parseSize, resolveOptions } from './core/options'
 import { formatSummary } from './core/report'
 import { baselineSchema, readJson, validateOptions } from './core/schema'
@@ -16,7 +19,7 @@ const HELP = `unplugin-offline <generate|check|report|verify> [dir or URL] [opti
 
   generate   Write a service worker and inject HTML registration
   check      Check generated files and budgets without writing
-  report     Analyze the precache manifest without writing
+  report     Analyze the manifest without changing the site
   verify     Use Playwright to reopen and reload pages offline
 
   --browser <engine>       chromium (default), firefox, webkit or all (repeatable)
@@ -24,7 +27,7 @@ const HELP = `unplugin-offline <generate|check|report|verify> [dir or URL] [opti
   --upgrade-from <dir>     Install an older local build before upgrading
   --artifacts <dir>        Save failure screenshots and traces
   --junit <file>           Write JUnit XML results
-  --html <file>            Write an HTML report
+  --html <file>            Write a build or verification report
   --previous <file>        Compare with a previous JSON report
   --route <path>           Additional offline route (repeatable)
   --click <selector>       Click after each offline navigation (repeatable)
@@ -131,7 +134,10 @@ async function resolveCliOptions(values: ReturnType<typeof parse>['values']) {
   }
 
   options.precache = precache
-  options.report = options.report === 'json' ? 'json' : false
+
+  if (options.report === true) {
+    options.report = false
+  }
 
   return options
 }
@@ -170,6 +176,11 @@ async function main() {
     report: reportOffline,
   }[command]
   const report = await run(target, options)
+
+  if (values.html !== undefined) {
+    await writeBuildReport(values.html, renderBuildReport(report, options))
+  }
+
   const output =
     values.json === true
       ? JSON.stringify(report, null, 2)
@@ -240,4 +251,26 @@ async function readBaseline(path: string) {
  */
 function isCommand(command: string) {
   return command === 'generate' || command === 'report' || command === 'check'
+}
+
+/**
+ * @param path - Explicit report destination, typically outside the site.
+ * @param html - Standalone build analysis.
+ */
+async function writeBuildReport(path: string, html: string) {
+  await mkdir(dirname(path), { recursive: true })
+
+  try {
+    await writeFile(path, html, { flag: 'wx' })
+  } catch (err) {
+    if (!(err instanceof Error && 'code' in err && err.code === 'EEXIST')) {
+      throw err
+    }
+
+    if (!(await readFile(path, 'utf8')).startsWith(HTML_MARKER)) {
+      throw new Error(`Refusing to overwrite existing ${path}`, { cause: err })
+    }
+
+    await writeFile(path, html)
+  }
 }

@@ -59,9 +59,9 @@ export const workerSource = {
       import { Buffer } from 'node:buffer'
       import { brotliDecompressSync } from 'node:zlib'
       let sources
-      export default function workerSource({runtime, routes, incremental, range, management, custom, retry}) {
+      export default function workerSource({runtime, routes, incremental, range, management, custom, retry, diagnostics}) {
         sources ??= JSON.parse(brotliDecompressSync(Buffer.from('${data}', 'base64')).toString())
-        return sources[[runtime, routes, incremental, range, management, custom, retry].join()]
+        return sources[[runtime, routes, incremental, range, management, custom, retry, diagnostics].join()]
       }
     `
   },
@@ -95,16 +95,27 @@ function variants() {
     ),
   )
 
+  // Request inspection always includes the custom policy matcher.
+  const policies = requests.flatMap(({ custom, range, retry }) =>
+    (custom ? switches : [false]).map(diagnostics => ({
+      custom,
+      range,
+      retry,
+      diagnostics,
+    })),
+  )
+
   return base.flatMap(({ runtime, routes, incremental }) =>
     (routes ? [true] : switches).flatMap(management =>
-      requests.map(({ range, custom, retry }) => ({
-        range,
-        custom,
-        retry,
+      policies.map(({ custom, range, retry, diagnostics }) => ({
         runtime,
         routes,
         incremental,
         management,
+        custom,
+        range,
+        retry,
+        diagnostics,
       })),
     ),
   )
@@ -119,12 +130,21 @@ async function compileWorker(
   id: string,
   features: ReturnType<typeof variants>[number],
 ) {
-  const { runtime, routes, incremental, range, management, custom, retry } =
-    features
+  const {
+    runtime,
+    routes,
+    incremental,
+    range,
+    management,
+    custom,
+    retry,
+    diagnostics,
+  } = features
   const { outputFiles } = await build({
     ...buildOptions,
     define: {
       OFFLINE_CUSTOM_REQUESTS: String(custom),
+      OFFLINE_DIAGNOSTICS: String(diagnostics),
       // The minimal preset keeps background updates only for runtime
       // writes or custom policies.
       OFFLINE_REVALIDATE: String(management || runtime || custom),
@@ -139,7 +159,16 @@ async function compileWorker(
   })
 
   return [
-    [runtime, routes, incremental, range, management, custom, retry].join(),
+    [
+      runtime,
+      routes,
+      incremental,
+      range,
+      management,
+      custom,
+      retry,
+      diagnostics,
+    ].join(),
     outputFiles[0]?.text,
   ]
 }

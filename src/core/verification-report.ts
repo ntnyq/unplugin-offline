@@ -24,7 +24,7 @@ export type VerificationCase = {
  * @returns Text escaped for HTML and XML with terminal control characters
  *   removed.
  */
-function escapeText(value: string) {
+export function escapeText(value: string) {
   return value
     .replace(/\p{Cc}/gu, ' ')
     .replaceAll('&', '&amp;')

@@ -18,6 +18,17 @@ pnpm exec unplugin-offline check dist --base /docs/ --max-total-size 10MB
 
 四个命令均支持 `--config offline.json`。配置文件使用与插件相同的选项，建议放在发布目录外。JSON 配置校验字段名、类型与嵌套选项，出错时显示文件名和字段路径。命令行参数优先，其他选项包括 `--cache-name`、`--sw`、`--no-inject` 和 `--max-file-size`。
 
+## HTML 构建报告
+
+设置 `report: 'html'` 生成 `offline-report.html`。插件保留此文件名，将报告排除在预缓存之外，只覆盖带有生成器标记的报告。使用 `report`、`check` 或成功执行的 `generate` 命令时，可通过 `--html` 将 CI 报告写到发布目录之外。预算或依赖检查失败时，`report` 和 `check` 仍会写出报告。`--json` 仍向标准输出写入 JSON。
+
+```sh
+pnpm exec unplugin-offline report dist --config offline.json --html artifacts/build.html
+pnpm exec unplugin-offline check dist --previous previous.json --html artifacts/check.html --json
+```
+
+报告可直接离线打开。矩形树图按已知字节数展示最大的 32 项资源。首次安装和按需下载的总量按 URL 去重。表格列出路由共享依赖、预算使用率、内容重复的本地文件、排除原因和[依赖检查结果](./debugging.zh-CN.md#依赖完整性分析)。传入 `--previous` 后还会比较首次安装体积，估算下载量和复用量。
+
 ## Node.js API
 
 使用 `reportOffline` 预览发布目录的清单，确认预算后调用 `generateOffline` 写入文件，最后用相同的选项调用 `checkOffline`。如果构建产物仍在内存中，可直接使用 `buildOffline`。

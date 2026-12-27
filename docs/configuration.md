@@ -28,7 +28,8 @@
 | `navigateExclude`                                      | `[]`                              | Skips navigation handling for paths and their descendants, for example `['admin']`. Use `precache.exclude` to exclude files too.                                                     |
 | `update`                                               | `'prompt'`                        | Waits for user confirmation or for old pages to close. `'auto'` activates immediately after installation. An object enables update checks, events, and automatic reloads.            |
 | `update.preserveRoutes`                                | `false`                           | Installs current assets for fully cached routes that still exist in the new version.                                                                                                 |
-| `report`                                               | `false`                           | `true` prints a summary. `'json'` writes `offline-report.json`, replacing only reports with this tool’s generator marker.                                                            |
+| `report`                                               | `false`                           | Print a summary with `true`, write `offline-report.json` with `'json'` or [offline-report.html](./cli-and-api.md#html-build-reports) with `'html'`.                                  |
+| `diagnostics`                                          | `{}`                              | Configure [dependency checks and request inspection](./debugging.md#dependency-checks).                                                                                              |
 
 ## Versions and integrity checks
 

@@ -4,6 +4,11 @@
 declare const OFFLINE_RUNTIME: boolean
 
 /**
+ * Include the optional request inspection command.
+ */
+declare const OFFLINE_DIAGNOSTICS: boolean
+
+/**
  * Strip retry timers from workers configured for a single attempt.
  */
 declare const OFFLINE_RETRY: boolean
@@ -51,6 +56,10 @@ declare module '*?offline' {
    * @returns A standalone classic script with no external dependencies.
    */
   export default function workerSource(features: {
+    /**
+     * Compile read-only inspection alongside custom request policies.
+     */
+    diagnostics: boolean
     /**
      * Include retry scheduling for transient download failures.
      */

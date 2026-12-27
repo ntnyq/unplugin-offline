@@ -1,5 +1,6 @@
 import { sendCacheAction, cacheTarget } from './core/channel'
 import type { CacheAction, CacheInfo } from './core/channel'
+import { initialOfflineState, type OfflineState } from './core/client-state'
 import { scheduleIdle, getStorageEstimate, estimateBytes } from './core/events'
 import { parseDuration } from './core/interval'
 import {
@@ -10,44 +11,7 @@ import {
 import { getAutoState, bindUpdates } from './core/updates'
 import type { RegistrationOptions, UpdateSettings } from './core/updates'
 
-/**
- * Network, installation, and update status for the current page.
- */
-export interface OfflineState {
-  /**
-   * Network connectivity as reported by the browser.
-   */
-  isOnline: boolean
-  /**
-   * Whether the current version is active and all initial assets are cached.
-   */
-  isOfflineReady: boolean
-  /**
-   * Whether a new version is installed and waiting for activation.
-   */
-  isUpdateAvailable: boolean
-  /**
-   * Error from registration, installation, or an update check.
-   */
-  error: unknown
-  /**
-   * Whether the browser is installing or activating a new version.
-   */
-  isUpdating: boolean
-  /**
-   * Whether this page has unsaved changes or another page blocked the last
-   * activation request.
-   */
-  isUpdateBlocked: boolean
-  /**
-   * Cache size in bytes as of the last query.
-   */
-  cacheSize: number
-  /**
-   * Digest of the active version. Empty until the first query completes.
-   */
-  version: string
-}
+export { initialOfflineState, type OfflineState }
 
 /**
  * Subscribers for the lifetime of this page.
@@ -64,20 +28,6 @@ let following: AbortController | undefined
  * changes.
  */
 let registration: ServiceWorkerRegistration | undefined
-
-/**
- * Initial snapshot shared by server rendering and browser hydration.
- */
-export const initialOfflineState: Readonly<OfflineState> = Object.freeze({
-  isOnline: false,
-  isOfflineReady: false,
-  isUpdateAvailable: false,
-  error: null,
-  isUpdating: false,
-  isUpdateBlocked: false,
-  cacheSize: 0,
-  version: '',
-})
 
 /**
  * Read-only state snapshot for the current page.
@@ -314,7 +264,11 @@ export async function registerOffline(
 }
 
 export type { CacheInfo }
-export type { DownloadProgress, DownloadEstimate } from './core/channel'
+export type {
+  RequestExplanation,
+  DownloadProgress,
+  DownloadEstimate,
+} from './core/channel'
 
 /**
  * Worker that completed the most recent cache query.
@@ -366,6 +320,35 @@ async function manage(action: CacheAction, route?: string) {
   }
 
   return info
+}
+
+/**
+ * Inspect the active worker's GET policy without fetching or updating caches.
+ * Requires diagnostics.requests in the active build.
+ * @param url - Absolute URL or path relative to the document.
+ * @param destination - Use document for navigations. Defaults to an ordinary fetch.
+ * @returns Matching rule, strategy and current cache availability.
+ * @example
+ * ```typescript
+ * import { explainRequest } from 'unplugin-offline/client'
+ * console.log((await explainRequest('/app.js', 'script')).cacheKey)
+ * ```
+ */
+export async function explainRequest(
+  url: string,
+  destination: RequestDestination = '',
+) {
+  const current = registration ?? (await activeRegistration())
+  const target = new URL(url, document.baseURI)
+
+  target.hash = ''
+
+  return sendCacheAction(
+    cacheTarget(current).worker,
+    'explain',
+    target.href,
+    destination,
+  )
 }
 
 /**
@@ -466,6 +449,7 @@ export const offlineActions = {
   downloadOffline,
   downloadRoute,
   estimateDownload,
+  explainRequest,
   removeRoute,
   pauseDownload,
   resumeDownload,

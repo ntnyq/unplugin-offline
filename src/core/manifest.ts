@@ -1,6 +1,5 @@
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
-import process from 'node:process'
 // Both the build and test plugins compile the worker into a standalone script string.
 // oxlint-disable-next-line import/default
 import workerSource from '../sw/worker.ts?offline'
@@ -13,16 +12,18 @@ import type {
 } from '../types'
 import { addResources } from './additional'
 import { readChunks, routeChunks } from './chunks'
+import { diagnose } from './diagnostics'
 import { syncRegistration, externalRegistration, REGISTER_FILE } from './html'
 import { encodePath, createMatcher, resolveOptions } from './options'
 import type { ResolvedOptions } from './options'
 import {
   checkOutput,
   REPORT_FILE,
-  WORKER_MARKER,
+  HTML_REPORT_FILE,
+  emitFiles,
   REGISTER_MARKER,
 } from './outputs'
-import { compareReports, validate, formatSummary, routeStats } from './report'
+import { compareReports, validate, printReport, routeStats } from './report'
 import { collectRoutes } from './routes'
 
 /**
@@ -70,6 +71,7 @@ function selectAssets(
 
   allowed.delete(file)
   allowed.delete(REPORT_FILE)
+  allowed.delete(HTML_REPORT_FILE)
 
   for (const name of [...allowed.keys()].toSorted()) {
     if (exclude(name)) {
@@ -112,23 +114,19 @@ export async function analyze(
     incremental: options.preset !== 'minimal',
     ...options.precache,
   }
-  const { groups, links } = await resolveRoutes(
-    allowed,
-    precache.routes,
-    config.base,
-    { chunks, script: assets.get(config.file) },
-  )
+  const analysis = await resolveRoutes(allowed, precache.routes, config.base, {
+    chunks,
+    script: assets.get(config.file),
+    diagnostics: options.diagnostics,
+  })
 
+  const { groups, links } = analysis
   const files = new Map<string, string>()
-  const entryByFile = await collectEntries(
-    { assets, ...selection },
-    groups,
-    files,
-    {
-      config,
-      injectRegister: options.injectRegister ?? true,
-    },
-  )
+  const input = { assets, ...selection }
+  const entryByFile = await collectEntries(input, groups, files, {
+    config,
+    injectRegister: options.injectRegister ?? true,
+  })
 
   const { report, fallback } = createReport(selection, groups, entryByFile, {
     ...config,
@@ -145,6 +143,17 @@ export async function analyze(
 
   report.missing = [...required]
   report.errors = validate(report, precache, config.base)
+  Object.assign(
+    report,
+    await diagnose(report, options.diagnostics, {
+      ...analysis,
+      assets: allowed,
+      base: config.base,
+      selected: selection.selected,
+      required: [...requiredFiles(options, selection.fallback), REGISTER_FILE],
+    }),
+  )
+
   const payload = {
     ...workerConfig(config, report, precache, fallback),
     chunks: links,
@@ -156,7 +165,7 @@ export async function analyze(
   const worker = generateWorker(payload, options, groups.size > 0)
 
   report.version = digest(JSON.stringify(payload) + worker).slice(0, 20)
-  emitFiles(report, files, { payload, worker }, options.report === 'json')
+  emitFiles(report, files, { payload, worker }, options)
 
   return {
     files,
@@ -185,7 +194,9 @@ function generateWorker(
     routes,
     incremental: config.incremental,
     range: options.rangeRequests === true,
+    diagnostics: options.diagnostics?.requests === true,
     custom: Boolean(
+      options.diagnostics?.requests === true ||
       (options.preset === 'minimal' &&
         config.strategy === 'stale-while-revalidate') ||
       config.rules.length ||
@@ -240,36 +251,6 @@ async function createEntry(
 }
 
 /**
- * @param report - Precache manifest and statistics.
- * @param files - Files to emit.
- * @param output - Runtime configuration and its worker script.
- * @param json - Whether to emit a machine-readable report.
- */
-function emitFiles(
-  report: OfflineReport,
-  files: Map<string, string>,
-  {
-    payload,
-    worker,
-  }: { payload: ReturnType<typeof workerConfig>; worker: string },
-  json: boolean,
-) {
-  const data = JSON.stringify({ ...payload, version: report.version })
-
-  files.set(
-    payload.options.file,
-    `${WORKER_MARKER}self.offlineConfig = ${data};\n${worker}`,
-  )
-
-  if (json) {
-    files.set(
-      REPORT_FILE,
-      `${JSON.stringify({ generator: 'unplugin-offline', ...report }, null, 2)}\n`,
-    )
-  }
-}
-
-/**
  * @param assets - Assets from the bundler or file system.
  * @param options - Generation rules and build budgets.
  * @param chunks - Chunk dependencies supplied by the bundler.
@@ -286,20 +267,17 @@ export async function prepare(
   for (const [name, output] of result.files) {
     const existing = assets.get(name)
 
-    if (existing !== undefined && !/\.html?$/i.test(name)) {
+    if (
+      existing !== undefined &&
+      (name === HTML_REPORT_FILE || !/\.html?$/i.test(name))
+    ) {
       // Check only the scripts and report this run will write.
       // oxlint-disable-next-line no-await-in-loop
       checkOutput(name, Buffer.from(await read(existing)).toString(), output)
     }
   }
 
-  if (report.errors.length) {
-    throw new Error(report.errors.join('\n'))
-  }
-
-  if (options.report === true) {
-    process.stdout.write(`${formatSummary(report)}\n`)
-  }
+  printReport(report, options.report)
 
   return result
 }
@@ -444,15 +422,21 @@ async function resolveRoutes(
   source: {
     chunks: Map<string, string[]> | undefined
     script: Asset | undefined
+    diagnostics: Options['diagnostics']
   },
 ) {
+  const inspect = Object.keys(source.diagnostics ?? {}).some(
+    key => key !== 'requests',
+  )
   const graph =
-    source.chunks ?? (await readChunks(routes ? source.script : undefined))
-  const groups = await collectRoutes(allowed, routes, base, graph)
+    source.chunks ??
+    (await readChunks(routes || inspect ? source.script : undefined))
+  const analysis = await collectRoutes(allowed, routes, base, graph)
 
   return {
-    groups,
-    links: routeChunks(graph, groups),
+    ...analysis,
+    chunks: graph,
+    links: routeChunks(graph, analysis.groups, inspect),
   }
 }
 
@@ -550,7 +534,7 @@ async function collectEntries(
   // After a filter change, excluded pages may still contain a previously
   // injected registration script.
   for (const [name, asset] of assets) {
-    if (!all.has(name) && /\.html?$/i.test(name)) {
+    if (name !== HTML_REPORT_FILE && !all.has(name) && /\.html?$/i.test(name)) {
       // oxlint-disable-next-line no-await-in-loop
       const source = Buffer.from(await read(asset)).toString()
       const clean = syncRegistration(source, config, name, false)

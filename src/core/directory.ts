@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile, lstat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import type { Asset } from '../types'
-import { checkOutput } from './outputs'
+import { checkOutput, HTML_REPORT_FILE } from './outputs'
 
 /**
  * @param dir - Static site output directory.
@@ -46,7 +46,7 @@ export async function writeFiles(dir: string, files: Map<string, string>) {
 
       // Check actual targets before writing because esbuild omits pre-existing
       // files from its output list.
-      if (stat && !/\.html?$/i.test(name)) {
+      if (stat && (name === HTML_REPORT_FILE || !/\.html?$/i.test(name))) {
         checkOutput(name, await readFile(join(dir, name), 'utf8'), output)
       }
     }),

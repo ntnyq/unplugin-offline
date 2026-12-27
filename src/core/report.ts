@@ -1,10 +1,13 @@
+import process from 'node:process'
 import type {
   OfflineDiff,
+  Options,
   OfflineReport,
   PrecacheOptions,
   PrecacheEntry,
 } from '../types'
 import { hasSameMetadata } from './additional'
+import { formatDiagnostic } from './diagnostics'
 import { parseSize, routeUrl } from './options'
 
 /**
@@ -155,6 +158,9 @@ export function formatSummary(report: OfflineReport) {
           `From ${report.diff.previousVersion}: +${report.diff.added.length} ~${report.diff.changed.length} -${report.diff.removed.length}, download ${report.diff.downloadSize} bytes, reuse ${report.diff.reusedSize} bytes`,
         ]
       : []),
+    ...(report.diagnostics ?? [])
+      .filter(issue => issue.severity === 'warn')
+      .map(formatDiagnostic),
     ...excluded.map(item => `Excluded: ${item.file} (${item.reason})`),
   ].join('\n')
 }
@@ -217,5 +223,28 @@ export function compareReports(
     removed: [...old.keys()],
     downloadSize,
     reusedSize,
+  }
+}
+
+/**
+ * @param report - Final analysis with budgets and dependency findings.
+ * @param mode - Print a summary or emit only warnings.
+ * @throws When a validation error blocks generation.
+ */
+export function printReport(report: OfflineReport, mode: Options['report']) {
+  if (mode !== true || report.errors.length) {
+    for (const issue of report.diagnostics ?? []) {
+      if (issue.severity === 'warn') {
+        process.stderr.write(`${formatDiagnostic(issue)}\n`)
+      }
+    }
+  }
+
+  if (report.errors.length) {
+    throw new Error(report.errors.join('\n'))
+  }
+
+  if (mode === true) {
+    process.stdout.write(`${formatSummary(report)}\n`)
   }
 }

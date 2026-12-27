@@ -1,3 +1,6 @@
+import type { Options, OfflineReport } from '../types'
+import { renderBuildReport, HTML_MARKER } from './build-report'
+
 /**
  * Only worker scripts with this generator marker may be overwritten.
  */
@@ -14,6 +17,11 @@ export const REGISTER_MARKER = '// Registration by unplugin-offline\n'
 export const REPORT_FILE = 'offline-report.json'
 
 /**
+ * Reserved HTML report path, excluded from registration and precaching.
+ */
+export const HTML_REPORT_FILE = 'offline-report.html'
+
+/**
  * @param name - Target file name for this run.
  * @param source - Existing content at the target path.
  * @param output - New script or report used to select the expected marker.
@@ -22,8 +30,9 @@ export function checkOutput(name: string, source: string, output: string) {
   const prefix = output.startsWith(REGISTER_MARKER)
     ? REGISTER_MARKER
     : WORKER_MARKER
+  const marker = name === HTML_REPORT_FILE ? HTML_MARKER : prefix
   const owned =
-    name === REPORT_FILE ? ownsReport(source) : source.startsWith(prefix)
+    name === REPORT_FILE ? ownsReport(source) : source.startsWith(marker)
 
   if (!owned) {
     throw new Error(`Refusing to overwrite existing ${name}`)
@@ -47,5 +56,37 @@ function ownsReport(source: string) {
     )
   } catch {
     return false
+  }
+}
+
+/**
+ * @param report - Precache manifest and statistics.
+ * @param files - Files to emit.
+ * @param output - Runtime configuration and its worker script.
+ * @param options - Optional build report format and budgets.
+ */
+export function emitFiles(
+  report: OfflineReport,
+  files: Map<string, string>,
+  {
+    payload,
+    worker,
+  }: { payload: { options: { file: string } }; worker: string },
+  options: Options,
+) {
+  const data = JSON.stringify({ ...payload, version: report.version })
+
+  files.set(
+    payload.options.file,
+    `${WORKER_MARKER}self.offlineConfig = ${data};\n${worker}`,
+  )
+
+  if (options.report === 'json') {
+    files.set(
+      REPORT_FILE,
+      `${JSON.stringify({ generator: 'unplugin-offline', ...report }, null, 2)}\n`,
+    )
+  } else if (options.report === 'html') {
+    files.set(HTML_REPORT_FILE, renderBuildReport(report, options))
   }
 }

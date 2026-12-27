@@ -35,6 +35,8 @@ const plugin = Offline({
 
 `checkOnStart` checks once after registration succeeds. `checkOnReconnect` checks when the browser fires `online`. `reloadOnActivate` reloads a controlled page once when a new version takes control. It skips the first installation. All three options default to `false`. If you set `eventName`, the client dispatches a `CustomEvent` with that name on `window` when a new version is waiting. Its `detail` contains `registration` and `worker`.
 
+See [explainRequest](./debugging.md#inspect-a-request) to inspect the active worker’s cache policy.
+
 ## Manual registration
 
 Set `Offline({ injectRegister: false })` and register the worker in the browser entry point. Use milliseconds or strings such as `30s`, `30m`, or `1h` for the update interval. Pass check, event, and reload options as the second argument to `registerOffline`. The build configuration still controls `strategy` and `syncTabs`.
