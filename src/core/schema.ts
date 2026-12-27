@@ -74,6 +74,10 @@ const precache = z
     required: list,
     publicDir: z.boolean(),
     routes: z.record(z.string(), list.min(1)),
+    discoverRoutes: z.union([
+      z.boolean(),
+      z.strictObject({ html: z.boolean(), manifest: text }).partial(),
+    ]),
     routeBudgets: z.record(
       z.string(),
       z

@@ -45,6 +45,47 @@ The plugin follows relative and root-relative imports in JS and MJS files, inclu
 
 Vite, Rollup, Rolldown, and esbuild also provide chunk metadata. The generated worker retains the chunk relationships for each route so `check` and `report` can reconstruct the manifest from the output directory.
 
+## Route discovery
+
+Set `precache.discoverRoutes: true` to scan HTML outputs. The root `index.html` stays outside discovery. With `base: '/docs/'`, `guide/index.html` creates the group `/docs/guide` and `about.html` creates `/docs/about.html`. Navigate to `/docs/guide/` with the trailing slash to load the directory index. Discovery leaves `precache.include` unchanged. Narrow it to keep route files out of the initial download. Install the optional parsers above.
+
+To include Vite page chunks, enable `build.manifest` and pass its output path. Set `html: false` to read only the manifest.
+
+```ts
+import Offline from 'unplugin-offline/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  build: { manifest: true },
+  plugins: [
+    Offline({
+      base: '/docs/',
+      precache: {
+        include: ['index.html', 'assets/index-*.js', 'assets/index-*.css'],
+        discoverRoutes: { manifest: '.vite/manifest.json' },
+        routes: { account: ['assets/account-*.js'] },
+        routeBudgets: { guide: { maxTotalSize: '2MB' } },
+      },
+    }),
+  ],
+})
+```
+
+The Vite reader uses the source path or manifest key. It recognizes HTML entries and files under `pages/` with Vue, Svelte, Astro, JS, JSX, TS or TSX extensions. For example, `src/pages/guide/index.vue` maps to `guide`. The reader follows static and dynamic chunk links and collects CSS and assets. Parameterized paths such as `pages/[id].vue` need concrete mappings.
+
+Other frameworks can emit a JSON file like the following. Set `discoverRoutes: { manifest: 'routes.json' }` and keep the file in the build output for subsequent `check` and `report` commands. Values are literal output paths.
+
+```json
+{
+  "routes": {
+    "products/42": ["products/42/index.html", "assets/product.js"],
+    "editor": ["assets/editor.js", "images/toolbar.svg"]
+  }
+}
+```
+
+Files discovered for the same route are merged. Explicit `precache.routes` replace discovered entries for the same normalized path. Excluded files are skipped, and groups with no remaining files are omitted. Keep the manifest readable by the plugin. Use `include` to keep it out of the initial cache. Check `report.routes` and `report.routeStats` before [testing a route offline](./verification.md#online-preparation-and-faults).
+
 ## Route budgets and download estimates
 
 Keys in `precache.routeBudgets` follow the same path rules as `routes`. Generation fails for unknown routes, duplicate normalized budget keys, or exceeded limits. Each budget counts the full dependency graph once per file. A shared file counts toward each route that needs it. Changing only the budgets leaves the version unchanged.

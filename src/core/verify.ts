@@ -5,6 +5,14 @@ import { preview } from './preview'
 import { readJson, scenarioSchema } from './schema'
 import { writeReports } from './verification-report'
 import type { VerificationCase } from './verification-report'
+import {
+  installPage,
+  editingTab,
+  prepareCache,
+  stopWorkers,
+  validateSetup,
+  type SetupOptions,
+} from './verification-setup'
 
 /**
  * Playwright engines supported for offline verification.
@@ -24,7 +32,7 @@ type Steps = ReturnType<typeof scenarioSchema.parse>[string]
 /**
  * Optional verification settings from the CLI.
  */
-type VerifyOptions = {
+type VerifyOptions = SetupOptions & {
   /**
    * Additional routes relative to the home page.
    */
@@ -296,15 +304,13 @@ async function run(
 
   const first = await context.newPage()
 
-  await first.goto(url)
-  await first.waitForFunction(
-    () => navigator.serviceWorker.controller?.state === 'activated',
-  )
+  await installPage(first, url, settings.quota)
 
-  if (settings['upgrade-from'] !== undefined) {
-    local?.upgrade()
-    await upgrade(first, timeout)
+  if (settings['upgrade-from'] !== undefined && local) {
+    await checkUpgrade(first, local, timeout, settings['multi-tab'] === true)
   }
+
+  await prepareCache(first, settings, timeout)
 
   if (engine === 'chromium') {
     const session = await context.newCDPSession(first)
@@ -315,6 +321,10 @@ async function run(
   await first.close()
   local?.disconnect()
   await context.setOffline(true)
+
+  if (settings['cold-start'] === true) {
+    await stopWorkers(context)
+  }
 
   return runRoutes(context, url, engine, plan)
 }
@@ -374,6 +384,7 @@ async function runBrowser(
         target,
         base === './' ? '/' : base,
         settings['upgrade-from'],
+        settings,
       )
   const cases: VerificationCase[] = []
 
@@ -486,11 +497,17 @@ export async function verify(
     await mkdir(settings.artifacts, { recursive: true })
   }
 
+  const engines = browsers(settings.browser)
+
+  validateSetup(
+    settings,
+    engines,
+    /^https?:\/\//.test(target),
+    settings['upgrade-from'] !== undefined,
+  )
   const plan = { target, base, settings, steps: await scenarios(settings) }
   const cases = (
-    await Promise.all(
-      browsers(settings.browser).map(engine => runBrowser(plan, engine)),
-    )
+    await Promise.all(engines.map(engine => runBrowser(plan, engine)))
   ).flat()
 
   await writeReports(cases, settings)
@@ -535,4 +552,34 @@ function operationTimeout(settings: VerifyOptions) {
   }
 
   return timeout
+}
+
+/**
+ * @param first - Controlled page on the previous deployment.
+ * @param local - Preview serving both releases at the same origin.
+ * @param timeout - Maximum wait for activation in milliseconds.
+ * @param multiTab - Verify that an edit lock blocks the first activation.
+ */
+async function checkUpgrade(
+  first: Page,
+  local: Awaited<ReturnType<typeof preview>>,
+  timeout: number,
+  multiTab: boolean,
+) {
+  const editor = multiTab ? await editingTab(first) : undefined
+
+  local.upgrade()
+  await upgrade(first, timeout)
+
+  if (editor) {
+    if (
+      !(await editor.evaluate(
+        () => document.documentElement.dataset['offlineBlocked'] === 'yes',
+      ))
+    ) {
+      throw new Error('Upgrade did not respect the edit lock')
+    }
+
+    await editor.close()
+  }
 }

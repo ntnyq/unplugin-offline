@@ -30,6 +30,32 @@ pnpm exec unplugin-offline verify https://example.com/docs/ --route guide --json
 }
 ```
 
+## 联网准备与故障模拟
+
+联网时下载[自动发现或手动配置的路由](./caching.zh-CN.md#路由自动发现)，再删除指定缓存并检查恢复结果。以下示例中，`guide/index.html` 引用了 `guide/page.js`，首页和指南页都包含 `main` 元素。
+
+```sh
+pnpm exec unplugin-offline verify dist --base /docs/ \
+  --download-route guide --route guide/ --selector main \
+  --remove-cache guide/page.js --cold-start --json
+```
+
+- 重复传入 `--download-route`，可在安装或升级完成后依次下载多个资源组。命令等待每个资源组下载完成。通过 `--route` 或 `--scenario` 指定断网后打开的页面。指定未知资源组会导致准备失败。
+- `--remove-cache` 接收相对于注册作用域的资源路径，可重复传入。验收程序在独立浏览器上下文中删除当前版本的指定预缓存条目，重新下载首次安装资源组和选定路由，确认条目已恢复后再断网。此项检查要求 Worker 支持下载管理。
+- `--cold-start` 在联网标签页关闭后停止运行中的 Service Worker。断网后的首次导航需依靠已存储的数据重新启动 Worker。`--quota 10MB` 在安装前设置该来源的存储配额。两项参数均仅支持单独运行 Chromium。配额不足导致安装失败时，验收也会失败。
+
+测试重试行为时，先在构建配置中启用 `precache.retry`，再选择下载期间会请求的文件。
+
+```sh
+pnpm exec unplugin-offline verify dist --base /docs/ \
+  --download-route guide --route guide/ --fail-request guide/page.js \
+  --latency 200 --bandwidth 128KB/s --timeout 30000
+```
+
+三个网络参数仅适用于本地目录。预览服务器按文件延迟发送正文，等待时间为 `--latency` 指定的毫秒数加上文件大小除以 `--bandwidth` 指定的每秒字节数。并发请求独立计算。每个浏览器首次请求 `--fail-request` 指定的路径时，服务器返回 HTTP 503。路径相对于部署目录，匹配时忽略查询参数，可重复指定多个路径。指定路径未被请求时验收失败。
+
+使用 `--upgrade-from dist-previous --multi-tab` 在切换版本前由第二个标签页持有编辑锁。验收要求浏览器支持 Web Locks，并检查旧版 Worker 控制页面期间是否收到激活受阻通知，以及释放锁后新版是否成功激活。请保持 `update.syncTabs` 开启。准备阶段的失败信息会写入 JSON、HTML 和 JUnit 报告。
+
 ## 升级验收与报告
 
 ```sh

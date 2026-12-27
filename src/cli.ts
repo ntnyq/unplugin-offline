@@ -29,6 +29,14 @@ const HELP = `unplugin-offline <generate|check|report|verify> [dir or URL] [opti
   --junit <file>           Write JUnit XML results
   --html <file>            Write a build or verification report
   --previous <file>        Compare with a previous JSON report
+  --download-route <path>  Download a route before disconnecting (repeatable)
+  --remove-cache <path>    Delete and restore a precached file (repeatable)
+  --latency <ms>           Local preview delay per response
+  --bandwidth <size>       Local transfer rate per response, e.g. 128KB/s
+  --fail-request <path>    Return one local HTTP 503 per path (repeatable)
+  --cold-start             Stop the worker before reopening (Chromium)
+  --quota <size>           Override origin storage quota (Chromium)
+  --multi-tab              Verify update blocking in a second tab during upgrade
   --route <path>           Additional offline route (repeatable)
   --click <selector>       Click after each offline navigation (repeatable)
   --selector <selector>    Require a visible element after loading
@@ -72,6 +80,14 @@ function parse() {
       config: { type: 'string' },
       previous: { type: 'string' },
       route: { type: 'string', multiple: true },
+      'download-route': { type: 'string', multiple: true },
+      'remove-cache': { type: 'string', multiple: true },
+      'fail-request': { type: 'string', multiple: true },
+      latency: { type: 'string' },
+      bandwidth: { type: 'string' },
+      quota: { type: 'string' },
+      'cold-start': { type: 'boolean' },
+      'multi-tab': { type: 'boolean' },
       click: { type: 'string', multiple: true },
       browser: { type: 'string', multiple: true },
       scenario: { type: 'string' },

@@ -41,6 +41,47 @@ const plugin = Offline({
 - 受控页面发生匹配的文档导航时，工作线程在后台补齐该组资源。SPA 路由切换可主动调用 `downloadOffline('settings')`，等待完成后再断网。
 - 运行时缓存默认关闭。有效期 `maxAge` 接受毫秒数或带 `s`、`m`、`h`、`d` 的字符串，按最近写入时间计算。读取、写入或查询缓存时移除过期项。超过 `maxEntries` 时按 LRU 顺序移除最久未访问的资源，命中不会重置有效期。
 
+## 路由自动发现
+
+设置 `precache.discoverRoutes: true` 扫描 HTML 构建产物。扫描时跳过根目录的 `index.html`。当 `base: '/docs/'` 时，`guide/index.html` 对应资源组 `/docs/guide`，`about.html` 对应 `/docs/about.html`。访问目录首页时请保留末尾的斜杠，例如 `/docs/guide/`。自动发现沿用 `precache.include` 的首次安装范围。按需下载时请缩小该范围，并安装本页开头的可选解析器。
+
+使用 Vite 页面模块时，开启 `build.manifest` 并指定清单在发布目录中的路径。设置 `html: false` 可仅从清单发现路由。
+
+```ts
+import Offline from 'unplugin-offline/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  build: { manifest: true },
+  plugins: [
+    Offline({
+      base: '/docs/',
+      precache: {
+        include: ['index.html', 'assets/index-*.js', 'assets/index-*.css'],
+        discoverRoutes: { manifest: '.vite/manifest.json' },
+        routes: { account: ['assets/account-*.js'] },
+        routeBudgets: { guide: { maxTotalSize: '2MB' } },
+      },
+    }),
+  ],
+})
+```
+
+Vite 清单解析器读取源文件路径或清单键，识别 HTML 入口以及 `pages/` 下的 Vue、Svelte、Astro、JS、JSX、TS 和 TSX 页面。例如，`src/pages/guide/index.vue` 对应 `guide`。解析器递归收集静态导入、动态导入、CSS 和资源文件。`pages/[id].vue` 等参数化路径需手动指定具体路由。
+
+其他框架可导出以下格式的 JSON 文件。设置 `discoverRoutes: { manifest: 'routes.json' }`，并在发布目录内保留清单，供后续 `check` 和 `report` 读取。数组中的每一项均按文件路径精确匹配。
+
+```json
+{
+  "routes": {
+    "products/42": ["products/42/index.html", "assets/product.js"],
+    "editor": ["assets/editor.js", "images/toolbar.svg"]
+  }
+}
+```
+
+同一路由的自动发现结果会合并。路径规范化后，手写的 `precache.routes` 会覆盖同名自动发现结果。排除规则会过滤资源，过滤后为空的自动发现组会被跳过。请保留可读取的清单，通过 `include` 控制其是否进入首次安装清单。可在 `report.routes` 和 `report.routeStats` 中核对结果，再[验收离线路由](./verification.zh-CN.md#联网准备与故障模拟)。
+
 ## 路由预算与下载量
 
 `precache.routeBudgets` 的键与 `routes` 使用相同的路径规则。未知路由、规范化后重复的预算键或超出任一上限都会使生成失败。各路由独立统计完整依赖，同一路由中的文件只计一次。多个路由共用的文件分别计入各自预算。仅修改预算不会改变版本号。

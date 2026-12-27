@@ -114,7 +114,7 @@ export async function analyze(
     incremental: options.preset !== 'minimal',
     ...options.precache,
   }
-  const analysis = await resolveRoutes(allowed, precache.routes, config.base, {
+  const analysis = await resolveRoutes(allowed, precache, config.base, {
     chunks,
     script: assets.get(config.file),
     diagnostics: options.diagnostics,
@@ -409,7 +409,7 @@ function workerConfig(
 
 /**
  * @param allowed - Candidates remaining after exclusions.
- * @param routes - Patterns for route entry points.
+ * @param precache - Route entry patterns and discovery options.
  * @param base - Deployment base path.
  * @param source - Bundler graph when available, or saved chunk relationships in
  *   directory mode.
@@ -417,7 +417,7 @@ function workerConfig(
  */
 async function resolveRoutes(
   allowed: Map<string, Asset>,
-  routes: NonNullable<Options['precache']>['routes'],
+  precache: NonNullable<Options['precache']>,
   base: string,
   source: {
     chunks: Map<string, string[]> | undefined
@@ -430,8 +430,12 @@ async function resolveRoutes(
   )
   const graph =
     source.chunks ??
-    (await readChunks(routes || inspect ? source.script : undefined))
-  const analysis = await collectRoutes(allowed, routes, base, graph)
+    (await readChunks(
+      precache.routes || Boolean(precache.discoverRoutes) || inspect
+        ? source.script
+        : undefined,
+    ))
+  const analysis = await collectRoutes(allowed, precache, base, graph)
 
   return {
     ...analysis,

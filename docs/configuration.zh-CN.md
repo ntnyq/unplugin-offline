@@ -17,6 +17,7 @@
 | `precache.publicDir`                                   | `true`                  | 是否收集 Vite 复制的公共资源                                                                                                      |
 | `precache.incremental`                                 | `true`                  | 安装时复用同一应用上一版本中摘要未变化的响应                                                                                      |
 | `precache.maxFileSize` / `maxTotalSize` / `maxEntries` | 无上限                  | `maxEntries` 接受非负安全整数。文件大小按原始字节数计算，支持数字或 B、KB、MB、GB，按 1024 进位                                   |
+| `precache.discoverRoutes`                              | `false`                 | 根据 HTML、Vite 构建清单或框架导出的映射[自动发现路由](./caching.zh-CN.md#路由自动发现)。                                         |
 | `precache.routeBudgets`                                | 无上限                  | 按路由设置完整资源组的 `maxFileSize`、`maxTotalSize` 和 `maxEntries`。                                                            |
 | `precache.retry`                                       | 关闭                    | 按文件设置请求总次数、初始等待时间、退避方式和最长等待时间。详见[下载重试](./cache-management.zh-CN.md#下载重试)。                |
 | `strategy`                                             | `cache-first`           | 支持五种策略。预缓存页面与静态资源共用此策略，可通过 `rules` 覆盖                                                                 |

@@ -66,6 +66,26 @@ export interface PrecacheOptions {
    */
   routes?: Record<string, AssetPattern[]>
   /**
+   * Discover output HTML pages and optionally read a route manifest. Explicit
+   * routes take precedence after base path normalization.
+   *
+   * @default false
+   */
+  discoverRoutes?:
+    | boolean
+    | {
+        /**
+         * Include HTML outputs other than the root index.
+         *
+         * @default true
+         */
+        html?: boolean
+        /**
+         * Output-relative Vite manifest or framework route map.
+         */
+        manifest?: string
+      }
+  /**
    * Independent limits for complete route groups, including shared
    * dependencies. Keys follow the same path rules as routes. Omit for unlimited
    * groups.

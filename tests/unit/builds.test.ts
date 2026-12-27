@@ -245,3 +245,37 @@ it.each(['offline-report.json', 'sw.js'])(
     expect(await readFile(join(out, name), 'utf8')).toBe('original')
   },
 )
+
+it('discovers Vite page chunks and reproduces the same groups in directory checks', async () => {
+  await mkdir(join(root, 'pages'))
+  await writeFile(
+    entry,
+    "document.onclick = () => import('./pages/settings.js')",
+  )
+  await writeFile(
+    join(root, 'pages/settings.js'),
+    "import './page.css'; export const title='Settings'",
+  )
+  await writeFile(join(root, 'pages/page.css'), 'h1{color:blue}')
+  const precache = {
+    include: ['index.html'],
+    discoverRoutes: { manifest: '.vite/manifest.json' },
+  }
+
+  await build({
+    root,
+    configFile: false,
+    build: { manifest: true },
+    plugins: [Offline.vite({ precache })],
+    logLevel: 'silent',
+  })
+  const report = await checkOffline(out, { precache })
+
+  expect(report.errors).toStrictEqual([])
+  expect(report.routes['/settings']?.map(file => file.url)).toStrictEqual(
+    expect.arrayContaining([
+      expect.stringMatching(/\.js$/),
+      expect.stringMatching(/\.css$/),
+    ]),
+  )
+})

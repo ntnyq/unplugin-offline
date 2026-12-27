@@ -1,17 +1,26 @@
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import sirv from 'sirv'
+import { previewNetwork } from './preview-network'
+import type { SetupOptions } from './verification-setup'
 
 /**
  * @param dir - Static site directory to verify.
  * @param base - Deployment path prefix.
  * @param previous - Optional directory containing the previous version.
+ * @param settings - Local network simulation options.
  * @returns A temporary same-origin preview server that can switch versions and
  *   simulate offline access.
  */
-export async function preview(dir: string, base: string, previous?: string) {
-  const current = sirv(dir)
-  let serve = previous === undefined ? current : sirv(previous)
+export async function preview(
+  dir: string,
+  base: string,
+  previous?: string,
+  settings: SetupOptions = {},
+) {
+  const network = previewNetwork(settings)
+  const current = sirv(dir, network)
+  let serve = previous === undefined ? current : sirv(previous, network)
   let offline = false
   const server = createServer((request, response) => {
     if (offline) {
@@ -29,7 +38,15 @@ export async function preview(dir: string, base: string, previous?: string) {
     }
 
     response.setHeader('Cache-Control', 'no-cache')
-    Object.assign(request, { url: path.slice(base.length - 1) })
+    const relative = path.slice(base.length - 1)
+
+    if (network.fail(relative)) {
+      response.writeHead(503).end()
+
+      return
+    }
+
+    Object.assign(request, { url: relative })
     serve(request, response)
   })
 
@@ -50,6 +67,7 @@ export async function preview(dir: string, base: string, previous?: string) {
       serve = current
     },
     disconnect() {
+      network.check()
       offline = true
     },
   }
