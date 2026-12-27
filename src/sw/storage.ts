@@ -274,7 +274,7 @@ export async function fetchEntry(entry: PrecacheEntry, signal: AbortSignal) {
 }
 
 /**
- * @param response - Response to a same-origin request.
+ * @param response - Response to a cacheable GET request.
  * @returns Whether the full response can be stored, excluding redirects and
  *   responses that forbid storage.
  */

@@ -157,9 +157,12 @@ function registrationCode(config: ResolvedOptions, url: string) {
   const check = Object.values(config.update).some(Boolean)
     ? `if(!s.controller.signal.aborted){const settings=s.settings=${settings},signal=s.controller.signal;${updates}}`
     : ''
+  const replay = config.requestQueue
+    ? 'const flush=()=>current.active?.postMessage("unplugin-offline:flush");window.addEventListener("online",flush,{signal:s.controller.signal});if(navigator.onLine)flush();'
+    : ''
   const idle = config.idleRoutes.length
     ? '.then(()=>navigator.serviceWorker.ready).then(r=>(window.requestIdleCallback||window.setTimeout)(()=>r.active?.postMessage("unplugin-offline:idle")))'
     : ''
 
-  return `if("serviceWorker" in navigator){const s=window.unpluginOffline={controller:new AbortController};s.pending=navigator.serviceWorker.register(${url}).then(current=>{s.registration=current;${check}return current});s.pending${idle}.catch(()=>{});dispatchEvent(new Event("unplugin-offline:register"))}`
+  return `if("serviceWorker" in navigator){const s=window.unpluginOffline={controller:new AbortController};s.pending=navigator.serviceWorker.register(${url}).then(current=>{s.registration=current;${check}${replay}return current});s.pending${idle}.catch(()=>{});dispatchEvent(new Event("unplugin-offline:register"))}`
 }

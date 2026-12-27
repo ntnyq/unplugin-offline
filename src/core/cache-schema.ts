@@ -39,3 +39,17 @@ export const retrySchema = z
     maxDelay: time,
   })
   .partial()
+
+/**
+ * Queue policies must explicitly name at least one endpoint.
+ */
+export const queueSchema = z.strictObject({
+  paths: z.array(z.string().min(1)).min(1),
+  methods: z
+    .array(z.enum(['POST', 'PUT', 'PATCH', 'DELETE']))
+    .min(1)
+    .optional(),
+  maxEntries: z.int().positive().optional(),
+  maxBodySize: size.optional(),
+  maxAge: z.union([time, z.string().regex(/^\d+(?:\.\d+)?d$/)]).optional(),
+})

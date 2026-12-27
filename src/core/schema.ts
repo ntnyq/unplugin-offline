@@ -1,7 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import type { Options } from '../types'
-import { cacheLimitsSchema, retrySchema, time, size } from './cache-schema'
+import {
+  queueSchema,
+  cacheLimitsSchema,
+  retrySchema,
+  time,
+  size,
+} from './cache-schema'
 import { CACHE_STRATEGIES } from './options'
 
 /**
@@ -109,6 +115,7 @@ const runtime = z
     destinations: z.array(destination),
     navigations: z.boolean(),
     includeOutsideScope: z.boolean(),
+    allowedOrigins: list,
     strategy,
   })
   .partial()
@@ -174,6 +181,7 @@ const schema = z
       runtime,
     ]),
     importScripts: list,
+    requestQueue: queueSchema,
     previousReport: baselineSchema,
     devtools: z.boolean(),
     precache,

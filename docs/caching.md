@@ -240,3 +240,25 @@ If a runtime write raises `QuotaExceededError`, the worker notifies the page, cl
 ---
 
 [Options and cache behavior](./configuration.md) · [Cache management and updates across tabs](./cache-management.md)
+
+## Cross-origin runtime caching
+
+List exact HTTP or HTTPS origins, including any non-default port. Wildcards, user information and paths are rejected. The default list is empty. Only enable this for public resources. The destination filter also applies to same-origin requests.
+
+```js
+const options = {
+  runtimeCaching: {
+    allowedOrigins: ['https://cdn.example.org'],
+    destinations: ['image', 'font', ''],
+    strategy: 'cache-first',
+    maxEntries: 80,
+    maxAge: '1d',
+  },
+}
+```
+
+The CDN must allow your site through CORS. For images use `<img crossorigin="anonymous" ...>`. The empty destination matches `fetch()`. The worker bypasses requests with `mode: 'no-cors'`, `credentials: 'include'` or an Authorization header. It stores readable, non-redirected CORS responses with status 200 and skips `private`, `no-store` and visible `Vary: *` responses. The full URL, including its query, identifies the runtime entry. Global strategy and capacity limits apply. Scope-relative `rules` only match same-origin requests.
+
+## Offline request queue
+
+Enable [queue management](./client.md#request-queue) only for anonymous writes that the server can safely retry. The queue requires IndexedDB and Web Locks. Cache cleanup leaves queued writes intact.

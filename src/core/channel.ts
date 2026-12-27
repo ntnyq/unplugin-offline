@@ -79,6 +79,7 @@ export interface DownloadEstimate {
  * Successful responses to worker cache commands.
  */
 type CacheResult =
+  | RequestQueueInfo
   | RequestExplanation
   | DownloadEstimate
   | CacheInfo
@@ -86,11 +87,15 @@ type CacheResult =
 
 /**
  * @param worker - Active worker for the current registration.
- * @param action - Cache query, cleanup, or download operation.
+ * @param action - Cache, download or request queue operation.
  * @param route - Route path or absolute URL for inspection.
  * @param destination - Browser request type for inspection.
- * @returns The request explanation, estimate, progress, or cache snapshot.
+ * @returns Request explanation, estimate, progress, cache or queue snapshot.
  */
+export function sendCacheAction(
+  worker: ServiceWorker,
+  action: QueueAction,
+): Promise<RequestQueueInfo>
 export function sendCacheAction(
   worker: ServiceWorker,
   action: 'explain',
@@ -113,13 +118,14 @@ export function sendCacheAction(
 ): Promise<CacheInfo>
 export function sendCacheAction(
   worker: ServiceWorker,
-  action: CacheAction | 'progress' | 'estimate' | 'explain',
+  action: QueueAction | CacheAction | 'progress' | 'estimate' | 'explain',
   route?: string,
   destination?: RequestDestination,
 ) {
   return new Promise<CacheResult>((resolve, reject) => {
     const { port1, port2 } = new MessageChannel()
     const heartbeat = action === 'download' || action === 'resume'
+    const queue = action.startsWith('queue-')
     const timeout = heartbeat ? DOWNLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS
     const onTimeout = () => {
       port1.close()
@@ -138,9 +144,9 @@ export function sendCacheAction(
         >,
       ) => {
         if ('heartbeat' in event.data) {
-          if (heartbeat) {
+          if (heartbeat || queue) {
             clearTimeout(timer)
-            timer = setTimeout(onTimeout, timeout)
+            timer = setTimeout(onTimeout, DOWNLOAD_TIMEOUT_MS)
           }
 
           return
@@ -161,8 +167,8 @@ export function sendCacheAction(
     port1.start()
     worker.postMessage(
       {
-        type: 'unplugin-offline:cache',
-        action,
+        type: queue ? 'unplugin-offline:queue' : 'unplugin-offline:cache',
+        action: queue ? action.slice(6) : action,
         route,
         heartbeat,
         ...(action === 'explain' ? { destination } : {}),
@@ -321,4 +327,27 @@ export interface RequestExplanation {
     | 'cache-hit'
     | 'cache-miss'
     | 'no-cache'
+}
+
+/**
+ * Operations on anonymous writes stored separately from Cache Storage.
+ */
+export type QueueAction = 'queue-inspect' | 'queue-clear' | 'queue-flush'
+
+/**
+ * Queue snapshot after a command completes.
+ */
+export interface RequestQueueInfo {
+  /**
+   * Number of requests still waiting.
+   */
+  pending: number
+  /**
+   * Requests acknowledged during this command.
+   */
+  sent: number
+  /**
+   * First failed HTTP status, zero for policy or network failures.
+   */
+  failedStatus: number | undefined
 }

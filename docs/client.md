@@ -103,3 +103,35 @@ For compatibility, `useOffline()` and `offlineActions` retain `checkUpdate`, `up
 ---
 
 [Cache management and updates across tabs](./cache-management.md) · [Service worker extensions and debugging](./debugging.md)
+
+## Request queue
+
+Pass `requestQueue` to the plugin or generator. With the default scope `/`, the following example queues anonymous feedback when the network fails. Generate one key per operation and reuse it across retries. The server must deduplicate by key because it may have committed the write before the connection failed.
+
+```js
+const options = {
+  requestQueue: {
+    paths: ['api/feedback'],
+    methods: ['POST'],
+    maxEntries: 50,
+    maxBodySize: '256KB',
+    maxAge: '1d',
+  },
+}
+```
+
+```js
+const key = crypto.randomUUID()
+const response = await fetch('/api/feedback', {
+  method: 'POST',
+  credentials: 'omit',
+  headers: { 'Idempotency-Key': key, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ rating: 5 }),
+})
+```
+
+- `paths` contains exact, unencoded paths relative to the registration scope. Queries and wildcards are excluded. `methods` defaults to `['POST']` and also supports PUT, PATCH and DELETE. The other settings above show the defaults.
+- Only a transport failure on a request with `credentials: 'omit'`, a nonempty `Idempotency-Key` and no Authorization header can enqueue a write. HTTP errors pass through. The worker retains the URL, method, body, content type, key and enqueue time in IndexedDB. Keep sensitive data out of the body and key. Other headers are discarded on replay.
+- A local 202 with `{ queued: true, key }` confirms storage. Identical pending writes share one entry. Conflicting keys return 409, oversized bodies 413 and a full queue 507. The scope and `cacheName` identify the queue across releases. Queue operations remove expired entries.
+- The injected registration retries on online startup and reconnect. The worker requests Background Sync where available. With manual registration, call `flushRequestQueue()` on reconnect. Replays run in insertion order. Each 2xx removes one entry. The first failure stops the batch and preserves the remaining entries.
+- With the queue enabled, `getRequestQueue()`, `flushRequestQueue()` and `clearRequestQueue()` return `{ pending, sent, failedStatus }`. The status is undefined on success, an HTTP code on rejection or 0 for a transport failure or a changed policy. Clearing discards all pending writes. Call it before unregistering if you want to remove stored data.

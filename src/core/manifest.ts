@@ -2,6 +2,8 @@ import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 // Both the build and test plugins compile the worker into a standalone script string.
 // oxlint-disable-next-line import/default
+import queueSource from '../sw/queue.ts?offline-queue'
+// oxlint-disable-next-line import/default
 import workerSource from '../sw/worker.ts?offline'
 import type {
   AdditionalAsset,
@@ -14,6 +16,7 @@ import { addResources } from './additional'
 import { readChunks, routeChunks } from './chunks'
 import { diagnose } from './diagnostics'
 import { syncRegistration, externalRegistration, REGISTER_FILE } from './html'
+import { requiredFiles, runBuild, transformSelection } from './lifecycle'
 import { encodePath, createMatcher, resolveOptions } from './options'
 import type { ResolvedOptions } from './options'
 import {
@@ -64,7 +67,6 @@ function selectAssets(
     true,
   )
 
-  const required = new Set(requiredFiles(options, fallback))
   const allowed = new Map(assets)
   const excluded: OfflineReport['excluded'] = []
   const selected: string[] = []
@@ -81,17 +83,10 @@ function selectAssets(
       excluded.push({ file: name, reason: 'include' })
     } else {
       selected.push(name)
-      required.delete(name)
     }
   }
 
-  return {
-    fallback,
-    selected,
-    allowed,
-    excluded,
-    required,
-  }
+  return transformSelection({ fallback, selected, allowed, excluded }, options)
 }
 
 /**
@@ -106,9 +101,23 @@ export async function analyze(
   options: Options,
   chunks?: Map<string, string[]>,
 ) {
+  return runBuild(assets, options.hooks, () => compile(assets, options, chunks))
+}
+
+/**
+ * @param assets - Outputs available during the build.
+ * @param options - Generation settings shared by all adapters.
+ * @param chunks - Optional relationships supplied by the bundler.
+ * @returns Worker, registration changes and the validated manifest analysis.
+ */
+async function compile(
+  assets: Map<string, Asset>,
+  options: Options,
+  chunks?: Map<string, string[]>,
+) {
   const config = resolveOptions(options)
   const inputs = await registrationInputs(assets, options, config.file)
-  const selection = selectAssets(inputs, options, config.file)
+  const selection = await selectAssets(inputs, options, config.file)
   const { allowed, required } = selection
   const precache = {
     incremental: options.preset !== 'minimal',
@@ -186,7 +195,7 @@ function generateWorker(
 ) {
   const config = payload.options
 
-  return workerSource({
+  const source = workerSource({
     runtime:
       Boolean(config.runtimeCaching) ||
       config.rules.some(rule => Boolean(rule.cache)),
@@ -205,6 +214,17 @@ function generateWorker(
     ),
     management: options.preset !== 'minimal' || routes,
   })
+
+  return appendQueue(source, Boolean(config.requestQueue))
+}
+
+/**
+ * @param source - Compiled service worker.
+ * @param enabled - Whether the application opted into deferred writes.
+ * @returns Worker with optional queue support.
+ */
+function appendQueue(source: string, enabled: boolean) {
+  return enabled ? `${source}\n${queueSource}` : source
 }
 
 /**
@@ -261,25 +281,27 @@ export async function prepare(
   options: Options,
   chunks?: Map<string, string[]>,
 ) {
-  const result = await analyze(assets, options, chunks)
-  const { report } = result
+  return runBuild(assets, options.hooks, async () => {
+    const result = await compile(assets, options, chunks)
+    const { report } = result
 
-  for (const [name, output] of result.files) {
-    const existing = assets.get(name)
+    for (const [name, output] of result.files) {
+      const existing = assets.get(name)
 
-    if (
-      existing !== undefined &&
-      (name === HTML_REPORT_FILE || !/\.html?$/i.test(name))
-    ) {
-      // Check only the scripts and report this run will write.
-      // oxlint-disable-next-line no-await-in-loop
-      checkOutput(name, Buffer.from(await read(existing)).toString(), output)
+      if (
+        existing !== undefined &&
+        (name === HTML_REPORT_FILE || !/\.html?$/i.test(name))
+      ) {
+        // Check only the scripts and report this run will write.
+        // oxlint-disable-next-line no-await-in-loop
+        checkOutput(name, Buffer.from(await read(existing)).toString(), output)
+      }
     }
-  }
 
-  printReport(report, options.report)
+    printReport(report, options.report)
 
-  return result
+    return result
+  })
 }
 
 /**
@@ -291,7 +313,7 @@ export async function prepare(
  */
 function createReport(
   selection: Pick<
-    ReturnType<typeof selectAssets>,
+    Awaited<ReturnType<typeof selectAssets>>,
     'excluded' | 'selected' | 'fallback'
   >,
   groups: Map<string, string[]>,
@@ -352,21 +374,6 @@ function createReport(
       excluded: excluded.filter(item => !entryByFile.has(item.file)),
     },
   }
-}
-
-/**
- * @param options - Extension scripts and destination-specific fallbacks.
- * @param fallback - Only relative navigation fallbacks must point to files in
- *   the output directory.
- * @returns Files required in the initial precache.
- */
-function requiredFiles(options: Options, fallback: string | false) {
-  return [
-    ...(fallback !== false && !fallback.startsWith('/') ? [fallback] : []),
-    ...(options.precache?.required ?? []),
-    ...(options.importScripts ?? []),
-    ...Object.values(options.fallbacks ?? {}),
-  ]
 }
 
 /**
@@ -497,7 +504,7 @@ async function registrationInputs(
  */
 async function collectEntries(
   input: Pick<
-    ReturnType<typeof selectAssets>,
+    Awaited<ReturnType<typeof selectAssets>>,
     'selected' | 'required' | 'allowed'
   > & { assets: Map<string, Asset> },
   groups: Map<string, string[]>,

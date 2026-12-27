@@ -1,6 +1,12 @@
 import { sendCacheAction, cacheTarget } from './core/channel'
 import type { CacheAction, CacheInfo } from './core/channel'
-import { initialOfflineState, type OfflineState } from './core/client-state'
+import {
+  registrationState,
+  stateChanged,
+  publishState,
+  initialOfflineState,
+  type OfflineState,
+} from './core/client-state'
 import { scheduleIdle, getStorageEstimate, estimateBytes } from './core/events'
 import { parseDuration } from './core/interval'
 import {
@@ -52,27 +58,18 @@ let updates: UpdateSettings = { checkInterval: 0 }
  */
 function refresh(error: unknown = null) {
   const next: OfflineState = {
-    ...cacheState(registration?.active),
-    ...updateState(registration),
+    ...registrationState(
+      registration,
+      inspectedWorker === registration?.active ? snapshot : undefined,
+      blocked || Boolean(releaseLock),
+    ),
     isOnline: navigator.onLine,
     error,
   }
 
-  if (
-    Object.entries(next).every(([key, value]) =>
-      Object.is(Reflect.get(state, key), value),
-    )
-  ) {
-    return
-  }
-
-  state = Object.freeze(next)
-  window.dispatchEvent(
-    new CustomEvent('offline:statechange', { detail: state }),
-  )
-
-  for (const listener of subscribers) {
-    listener(state)
+  if (stateChanged(state, next)) {
+    state = Object.freeze(next)
+    publishState(state, subscribers)
   }
 }
 
@@ -263,6 +260,7 @@ export async function registerOffline(
   }
 }
 
+export type { RequestQueueInfo } from './core/channel'
 export type { CacheInfo }
 export type {
   RequestExplanation,
@@ -440,9 +438,54 @@ export async function setUpdateBlocked(dirty: boolean) {
 }
 
 /**
+ * @returns Pending count after expired writes are removed.
+ * @example
+ * ```typescript
+ * import { getRequestQueue } from 'unplugin-offline/client'
+ * await getRequestQueue()
+ * ```
+ */
+export async function getRequestQueue() {
+  const { worker } = cacheTarget(registration ?? (await activeRegistration()))
+
+  return sendCacheAction(worker, 'queue-inspect')
+}
+
+/**
+ * @returns Replay counts and the first failure in submission order.
+ * @example
+ * ```typescript
+ * import { flushRequestQueue } from 'unplugin-offline/client'
+ * await flushRequestQueue()
+ * ```
+ */
+export async function flushRequestQueue() {
+  const { worker } = cacheTarget(registration ?? (await activeRegistration()))
+
+  return sendCacheAction(worker, 'queue-flush')
+}
+
+/**
+ * @returns Empty snapshot after discarding all pending requests.
+ * @example
+ * ```typescript
+ * import { clearRequestQueue } from 'unplugin-offline/client'
+ * await clearRequestQueue()
+ * ```
+ */
+export async function clearRequestQueue() {
+  const { worker } = cacheTarget(registration ?? (await activeRegistration()))
+
+  return sendCacheAction(worker, 'queue-clear')
+}
+
+/**
  * Client actions shared across framework integrations.
  */
 export const offlineActions = {
+  getRequestQueue,
+  flushRequestQueue,
+  clearRequestQueue,
   activateUpdate,
   checkForUpdate,
   clearCache,
@@ -471,34 +514,6 @@ export const offlineActions = {
    * Compatibility alias for `getStorageEstimate`.
    */
   getCacheEstimate: getStorageEstimate,
-}
-
-/**
- * @param active - Active worker after this state change.
- * @returns Cache state for that worker.
- */
-function cacheState(active: ServiceWorker | null | undefined) {
-  const info = inspectedWorker === active ? snapshot : undefined
-
-  return {
-    version: info?.version ?? '',
-    cacheSize: info?.cacheSize ?? 0,
-    isOfflineReady: active?.state === 'activated' && info?.ready === true,
-  }
-}
-
-/**
- * @param current - Current service worker registration.
- * @returns Update and edit protection status for the registration.
- */
-function updateState(current: ServiceWorkerRegistration | undefined) {
-  return {
-    isUpdating:
-      Boolean(current?.installing) || current?.active?.state === 'activating',
-    isUpdateBlocked: blocked || Boolean(releaseLock),
-    isUpdateAvailable:
-      current?.waiting?.state === 'installed' && Boolean(current.active),
-  }
 }
 
 /**

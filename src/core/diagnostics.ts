@@ -173,14 +173,19 @@ function visit(
     } else if (!urls.has(base + encodePath(file))) {
       const filter = excluded.get(file)
 
-      add(
-        'missingDependencies',
-        name,
-        filter !== undefined
-          ? `Excluded by precache.${filter}`
-          : 'Missing offline dependency',
-        file,
-      )
+      add('missingDependencies', name, missingReason(filter), file)
     }
   }
+}
+
+/**
+ * @param filter - Initial selection rule that skipped the dependency.
+ * @returns The corresponding configuration path or missing file reason.
+ */
+function missingReason(filter?: string) {
+  if (filter === undefined) {
+    return 'Missing offline dependency'
+  }
+
+  return `Excluded by ${filter === 'hooks.transformManifest' ? filter : `precache.${filter}`}`
 }

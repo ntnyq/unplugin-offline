@@ -128,7 +128,7 @@ async function update(
     return
   }
 
-  if (OFFLINE_RUNTIME && policy.dynamic && cacheable(response)) {
+  if (OFFLINE_RUNTIME && policy.dynamic && runtimeResponse(request, response)) {
     await runtime?.write(policy.cacheIndex, request, response)
   } else if (policy.entry && policy.strategy === 'stale-while-revalidate') {
     if (!(await valid(policy.entry, response))) {
@@ -352,4 +352,23 @@ export function lookupEntry(request: Request, policy: RequestPolicy) {
       : undefined
 
   return policy.entry ?? page
+}
+
+/**
+ * @param request - Eligible runtime GET.
+ * @param response - Network response before writing to Cache Storage.
+ * @returns Whether the response is complete and, for other origins, public
+ * and readable through CORS at the requested URL.
+ */
+function runtimeResponse(request: Request, response: Response) {
+  if (!cacheable(response)) {
+    return false
+  }
+
+  return (
+    new URL(request.url).origin === scope.location.origin ||
+    (response.type === 'cors' &&
+      response.url === request.url &&
+      !/\bprivate\b/i.test(response.headers.get('cache-control') ?? ''))
+  )
 }

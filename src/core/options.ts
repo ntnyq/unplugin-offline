@@ -9,6 +9,7 @@ import type {
 } from '../types'
 import { cacheLimitsSchema, retrySchema } from './cache-schema'
 import { parseDuration, parseQuantity } from './interval'
+import { allowedOrigins, queueOptions } from './request-options'
 
 /**
  * @param value - Size limit for a single file or the entire cache.
@@ -60,6 +61,7 @@ function runtimeOptions(options: Options) {
   return {
     strategy,
     ...runtimeTargets(rules, offlineFirst),
+    allowedOrigins: allowedOrigins(rules.allowedOrigins),
     ...runtimeLimits(rules, strategy),
   }
 }
@@ -159,6 +161,7 @@ export function resolveOptions(options: Options) {
     },
     cacheName: options.cacheName ?? 'unplugin-offline',
     runtimeCaching: runtimeOptions(options),
+    requestQueue: queueOptions(options.requestQueue),
     preserveRoutes: update.preserveRoutes === true ? true : undefined,
     syncTabs: update.syncTabs !== false,
     scripts: (options.importScripts ?? []).map(name => base + encodePath(name)),
@@ -427,7 +430,7 @@ function runtimeTargets(rules: RuntimeOptions, offlineFirst: boolean) {
   return {
     mode,
     destinations,
-    // The custom destinations "document" and "" apply only within the worker's scope.
+    // Outside the scope, same-origin asset mode allows static destinations only.
     outsideAssets:
       rules.includeOutsideScope === true
         ? destinations?.filter(target => assets.includes(target))

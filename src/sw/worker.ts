@@ -38,7 +38,7 @@ if (OFFLINE_CUSTOM_REQUESTS && options.scripts.length) {
 /**
  * @param request - Request from a controlled page.
  * @returns Whether to handle a full GET or supported range request. Outside the
- *   scope, only manifest entries or permitted same-origin runtime requests
+ *   scope, only manifest entries or allowed runtime requests
  *   qualify.
  */
 function eligible(request: Request) {
@@ -54,17 +54,30 @@ function eligible(request: Request) {
 
 /**
  * @param request - Request outside both the manifest and registration scope.
- * @returns Whether same-origin mode or an explicitly enabled asset type permits
- *   further policy matching.
+ * @returns Whether the runtime policy permits this origin and request type.
  */
 function allowOutsideScope(request: Request) {
   const settings = options.runtimeCaching
 
+  if (settings === false) {
+    return false
+  }
+
+  const origin = new URL(request.url).origin
+
+  if (origin === self.location.origin) {
+    return (
+      settings.mode === 'same-origin' ||
+      settings.outsideAssets?.includes(request.destination) === true
+    )
+  }
+
+  // Never serve an anonymous cached response to a credentialed request.
   return (
-    settings !== false &&
-    (settings.mode === 'same-origin' ||
-      settings.outsideAssets?.includes(request.destination) === true) &&
-    new URL(request.url).origin === self.location.origin
+    settings.allowedOrigins?.includes(origin) === true &&
+    anonymousCors(request) &&
+    (settings.destinations === null ||
+      settings.destinations.includes(request.destination))
   )
 }
 
@@ -449,4 +462,16 @@ async function explainMessage(
   } catch (error) {
     port.postMessage({ error: String(error) })
   }
+}
+
+/**
+ * @param request - Cross-origin runtime candidate.
+ * @returns Whether the browser enforces CORS without sending credentials.
+ */
+function anonymousCors(request: Request) {
+  return (
+    request.mode === 'cors' &&
+    request.credentials !== 'include' &&
+    !request.headers.has('authorization')
+  )
 }

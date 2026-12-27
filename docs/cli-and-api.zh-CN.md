@@ -87,3 +87,25 @@ pnpm exec unplugin-offline report dist --previous previous.json --json
 ---
 
 [选项与缓存行为](./configuration.zh-CN.md) · [浏览器离线验收](./verification.zh-CN.md)
+
+## 构建生命周期钩子
+
+在构建插件或 Node.js API 中传入 `hooks`。CLI 的 JSON 配置不支持回调。生成器按顺序等待各钩子完成。
+
+```js
+import { generateOffline } from 'unplugin-offline/core'
+
+await generateOffline('dist', {
+  hooks: {
+    beforeBuild: files => console.log(files.length),
+    transformManifest: (selected, available) =>
+      available.includes('help.html') ? [...selected, 'help.html'] : selected,
+    afterBuild: report => console.log(report.version),
+    onError: error => console.error(error),
+  },
+})
+```
+
+`beforeBuild` 接收排序后的输出路径。`transformManifest` 在筛选后、计算摘要前执行，从 `available` 中选择初始预缓存路径并返回。`available` 包含未命中 `include` 的文件，排除命中 `exclude` 的文件。生成器对结果去重、排序，检查必需文件和预算，单独解析路由分组。生成、报告和产物一致性检查应使用结果稳定的回调。
+
+`afterBuild` 在写入或比较文件前接收最终分析报告的副本。`onError` 接收分析、生成校验或回调抛出的错误。处理函数返回后继续抛出原错误。

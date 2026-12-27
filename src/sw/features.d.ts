@@ -72,3 +72,15 @@ declare module '*?offline' {
     custom: boolean
   }): string
 }
+
+/**
+ * Standalone IndexedDB queue appended only for sites that opt in.
+ */
+declare module '*?offline-queue' {
+  /**
+   * Minified classic script containing queue event listeners.
+   */
+  const source: string
+
+  export default source
+}

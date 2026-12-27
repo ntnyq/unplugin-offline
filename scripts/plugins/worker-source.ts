@@ -36,6 +36,16 @@ export const workerSource = {
       return `export default ${JSON.stringify(outputFiles[0]?.text)}`
     }
 
+    // Compile the queue once instead of multiplying every worker variant.
+    if (id.endsWith('queue.ts?offline-queue')) {
+      const { outputFiles } = await build({
+        ...buildOptions,
+        entryPoints: [id.slice(0, -'?offline-queue'.length)],
+      })
+
+      return `export default ${JSON.stringify(outputFiles[0]?.text)}`
+    }
+
     if (!id.endsWith('worker.ts?offline')) {
       return null
     }

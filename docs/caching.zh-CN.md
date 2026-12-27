@@ -234,3 +234,25 @@ const plugin = Offline({
 ---
 
 [选项与缓存行为](./configuration.zh-CN.md) · [缓存管理和多标签页更新](./cache-management.zh-CN.md)
+
+## 跨域运行时缓存
+
+`allowedOrigins` 默认为空。逐项填写 HTTP 或 HTTPS 源，包括非默认端口。配置不接受通配符、用户信息或路径。仅添加提供公开资源的源。请求目标筛选也适用于同源请求。
+
+```js
+const options = {
+  runtimeCaching: {
+    allowedOrigins: ['https://cdn.example.org'],
+    destinations: ['image', 'font', ''],
+    strategy: 'cache-first',
+    maxEntries: 80,
+    maxAge: '1d',
+  },
+}
+```
+
+CDN 需要通过 CORS 允许站点读取响应。图片使用 `<img crossorigin="anonymous" ...>`，空字符串匹配 `fetch()`。Service Worker 跳过 `mode: 'no-cors'`、`credentials: 'include'` 或含 Authorization 请求头的请求。仅缓存状态码为 200、未重定向且可读取的 CORS 响应，跳过带有 `private`、`no-store` 或可见的 `Vary: *` 的响应。缓存键包含完整 URL 和查询参数，使用全局运行时策略与容量限制。相对作用域的 `rules` 仅匹配同源请求。
+
+## 离线请求队列
+
+仅对服务端支持幂等重试的匿名写入启用[请求队列](./client.zh-CN.md#请求队列)。队列依赖 IndexedDB 和 Web Locks。清理缓存时保留待发送请求。

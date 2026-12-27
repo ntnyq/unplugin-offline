@@ -39,7 +39,13 @@ export const entryByUrl = new Map(
  *   destination.
  */
 function matchRule(request: Request) {
-  const pathname = new URL(request.url).pathname
+  const { origin, pathname } = new URL(request.url)
+
+  // Scope-relative rules only apply to the application origin.
+  if (origin !== scope.location.origin) {
+    return undefined
+  }
+
   const path = pathname.startsWith(options.base)
     ? pathname.slice(options.base.length)
     : pathname

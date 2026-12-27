@@ -8,6 +8,9 @@
 | `cacheName`                                            | `unplugin-offline`      | 与注册作用域、版本共同确定缓存名称                                                                                                |
 | `serviceWorkerFileName`                                | `sw.js`                 | 发布目录根部的 JS 文件名                                                                                                          |
 | `preset`                                               | 无                      | 可选 `'offline-first'` 或 `'minimal'`                                                                                             |
+| `runtimeCaching.allowedOrigins`                        | `[]`                    | 按完整 HTTP(S) 源允许[跨域运行时缓存](./caching.zh-CN.md#跨域运行时缓存)。                                                        |
+| `requestQueue`                                         | 关闭                    | 通过[请求队列](./client.zh-CN.md#请求队列)保存并重试带幂等键的匿名写入。                                                          |
+| `hooks`                                                | 无                      | 在插件和 Node.js API 中使用[构建生命周期钩子](./cli-and-api.zh-CN.md#构建生命周期钩子)。                                          |
 | `rangeRequests`                                        | `false`                 | 从完整缓存返回单范围响应                                                                                                          |
 | `injectRegister`                                       | `true`                  | 在选中的 HTML 内注入注册脚本，重新生成时移除未选中页面的旧注册标记。支持 `true`、`'inline'`、`'script'`、`'module'` 和 `false`    |
 | `precache.include` / `exclude`                         | `['**/*']` / `[]`       | 匹配发布目录相对路径，排除优先。默认跳过隐藏文件                                                                                  |

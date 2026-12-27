@@ -87,3 +87,25 @@ The core API and plugins accept a `previousReport` object. You can also call `co
 ---
 
 [Options and cache behavior](./configuration.md) · [Verify offline behavior](./verification.md)
+
+## Build hooks
+
+Pass `hooks` to a bundler plugin or the Node.js API. The CLI JSON schema excludes callbacks. The generator awaits each hook in order.
+
+```js
+import { generateOffline } from 'unplugin-offline/core'
+
+await generateOffline('dist', {
+  hooks: {
+    beforeBuild: files => console.log(files.length),
+    transformManifest: (selected, available) =>
+      available.includes('help.html') ? [...selected, 'help.html'] : selected,
+    afterBuild: report => console.log(report.version),
+    onError: error => console.error(error),
+  },
+})
+```
+
+`beforeBuild` receives sorted output paths. `transformManifest` runs after filtering and before hashing. Return initial precache paths from `available`, which includes files outside `include` and omits excluded files. The generator deduplicates and sorts the result, applies required-file checks and budgets, and resolves route groups separately. Use deterministic callbacks for generation, reports and stale-output checks.
+
+`afterBuild` receives a copy of the final analysis before files are written or compared. `onError` observes errors thrown during analysis, generation checks or callbacks. The error propagates after the handler returns.

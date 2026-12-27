@@ -195,6 +195,14 @@ export interface PrecacheOptions {
  */
 export interface Options {
   /**
+   * Build-only callbacks. Omit to use the standard generation pipeline.
+   */
+  hooks?: BuildHooks
+  /**
+   * Persist explicitly allowed offline writes. Disabled when omitted.
+   */
+  requestQueue?: RequestQueueOptions
+  /**
    * `offline-first` enables runtime caching for pages and assets plus update
    * checks. `minimal` reduces download management features.
    */
@@ -484,6 +492,12 @@ export type Asset = string | Uint8Array | (() => Promise<Uint8Array>)
  */
 export interface RuntimeOptions {
   /**
+   * Exact HTTP(S) origins for credential-free CORS reads.
+   *
+   * @default [ ]
+   */
+  allowedOrigins?: string[]
+  /**
    * Cache in-scope static assets by default. `same-origin` also covers
    * same-origin GET requests and visited pages.
    *
@@ -658,4 +672,66 @@ export interface DependencyDiagnostic {
    * Reason for the finding, including any matching filter.
    */
   reason: string
+}
+
+/**
+ * Retry policy for public, credential-free writes with an Idempotency-Key.
+ */
+export interface RequestQueueOptions {
+  /**
+   * Exact endpoint paths relative to the registration scope. Queries and
+   * fragments are excluded.
+   */
+  paths: string[]
+  /**
+   * HTTP methods eligible for replay.
+   *
+   * @default ['POST']
+   */
+  methods?: ('POST' | 'PUT' | 'PATCH' | 'DELETE')[]
+  /**
+   * Maximum pending requests per registration scope and cache name.
+   *
+   * @default 50
+   */
+  maxEntries?: number
+  /**
+   * Maximum stored body size for one request.
+   *
+   * @default '256KB'
+   */
+  maxBodySize?: Size
+  /**
+   * Retention since enqueue time, in milliseconds or with a unit suffix.
+   *
+   * @default '1d'
+   */
+  maxAge?: Duration | `${number}d`
+}
+
+/**
+ * Build-time callbacks for plugins and the Node API. Each callback may be
+ * async.
+ */
+export interface BuildHooks {
+  /**
+   * Inspect sorted output names before applying the precache filters.
+   */
+  beforeBuild?: (files: readonly string[]) => void | Promise<void>
+  /**
+   * Return initial file names before hashing. Only available outputs may be
+   * selected. The generator still enforces required files and budgets.
+   */
+  transformManifest?: (
+    selected: readonly string[],
+    available: readonly string[],
+  ) => readonly string[] | Promise<readonly string[]>
+  /**
+   * Inspect an isolated copy of the final analysis before publishing files.
+   */
+  afterBuild?: (report: OfflineReport) => void | Promise<void>
+  /**
+   * Observe a thrown build or hook error before it propagates.
+   */
+  onError?: (error: unknown) => void | Promise<void>
 }
