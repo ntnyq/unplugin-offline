@@ -9,6 +9,7 @@ import {
 } from './core/client-state'
 import { scheduleIdle, getStorageEstimate, estimateBytes } from './core/events'
 import { parseDuration } from './core/interval'
+import * as persistence from './core/persistence'
 import {
   observe,
   followRegistration,
@@ -18,6 +19,7 @@ import { getAutoState, bindUpdates } from './core/updates'
 import type { RegistrationOptions, UpdateSettings } from './core/updates'
 
 export { initialOfflineState, type OfflineState }
+export * from './core/persistence'
 
 /**
  * Subscribers for the lifetime of this page.
@@ -483,6 +485,7 @@ export async function clearRequestQueue() {
  * Client actions shared across framework integrations.
  */
 export const offlineActions = {
+  ...persistence,
   getRequestQueue,
   flushRequestQueue,
   clearRequestQueue,

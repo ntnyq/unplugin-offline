@@ -148,6 +148,11 @@ export function formatSummary(report: OfflineReport) {
 
   return [
     `[unplugin-offline] ${version} · ${entries.length} files · ${totalSize} bytes · ${excluded.length} excluded`,
+    ...(report.compression
+      ? [
+          `Initial local files: gzip ${report.compression.initial.gzip} bytes · Brotli ${report.compression.initial.brotli} bytes`,
+        ]
+      : []),
     ...(largest ? [`Largest: ${largest.url} (${largest.size} bytes)`] : []),
     ...Object.entries(report.routeStats).map(
       ([route, stats]) =>

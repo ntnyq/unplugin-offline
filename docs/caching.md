@@ -262,3 +262,25 @@ The CDN must allow your site through CORS. For images use `<img crossorigin="ano
 ## Offline request queue
 
 Enable [queue management](./client.md#request-queue) only for anonymous writes that the server can safely retry. The queue requires IndexedDB and Web Locks. Cache cleanup leaves queued writes intact.
+
+## Query parameters and navigation fallbacks
+
+```js
+const options = {
+  base: '/app/',
+  runtimeCaching: { navigations: true, maxEntries: 50 },
+  ignoreSearchParams: ['utm_*', 'gclid'],
+  navigateFallbacks: {
+    admin: 'admin.html',
+    'admin/users': 'users.html',
+  },
+  navigateFallback: 'index.html',
+  navigateExclude: ['admin/private'],
+}
+```
+
+`ignoreSearchParams` matches decoded, case-sensitive names. A trailing `*` matches a prefix. A bare `*` is invalid. The worker tries exact manifest URLs first. For same-origin cache lookup and runtime writes, it removes all occurrences of matching names and keeps the order, duplicate values and encoding of the remaining parameters. Network requests and cross-origin keys retain the original query. Existing static asset matching rules still apply.
+
+For example, `/app/catalog?lang=en&utm_source=email` and `/app/catalog?lang=en&gclid=42` share a runtime key. `lang=fr` stays separate. With `diagnostics.requests` enabled, inspect the key with `explainRequest(url)`. Ignore only parameters that have no effect on content or permissions. Keep signatures, user IDs, locale and version parameters.
+
+`navigateFallbacks` maps deployment-relative prefixes to unencoded files in the initial precache. When a navigation fails and no requested page or directory index is cached, the longest complete path prefix wins. The example uses `users.html` for `/app/admin/users/42`, `admin.html` for `/app/admin/logs`, and `index.html` for `/app/administrator`. Unmatched paths use `fallbacks.document` then `navigateFallback`. Setting `navigateFallback: false` disables the default page while keeping explicit mappings. `navigateExclude` bypasses handling entirely. A missing or excluded target fails generation.

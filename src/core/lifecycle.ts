@@ -101,6 +101,7 @@ export function requiredFiles(options: Options, fallback: string | false) {
     ...(fallback !== false && !fallback.startsWith('/') ? [fallback] : []),
     ...(options.precache?.required ?? []),
     ...(options.importScripts ?? []),
+    ...Object.values(options.navigateFallbacks ?? {}),
     ...Object.values(options.fallbacks ?? {}),
   ]
 }

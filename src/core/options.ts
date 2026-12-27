@@ -9,7 +9,7 @@ import type {
 } from '../types'
 import { cacheLimitsSchema, retrySchema } from './cache-schema'
 import { parseDuration, parseQuantity } from './interval'
-import { allowedOrigins, queueOptions } from './request-options'
+import { allowedOrigins, queueOptions, searchNames } from './request-options'
 
 /**
  * @param value - Size limit for a single file or the entire cache.
@@ -334,6 +334,8 @@ function downloadOptions(options: Options, base: string) {
 function requestOptions(options: Options, base: string) {
   return {
     networkTimeout: parseDuration(options.networkTimeout, 'networkTimeout'),
+    ignoreSearchParams: searchNames(options.ignoreSearchParams),
+    navigateFallbacks: navigationPages(options.navigateFallbacks),
     rules: (options.rules ?? []).map(rule => resolveRule(rule, options)),
     fallbacks: Object.fromEntries(
       Object.entries(options.fallbacks ?? {}).map(([key, path]) => [
@@ -480,4 +482,34 @@ function updateOptions(options: Options): UpdateOptions {
   }
 
   return update
+}
+
+/**
+ * @param pages - Deployment-relative prefixes and their offline documents.
+ * @returns Encoded paths ordered by specificity, independent of the deployed base.
+ */
+function navigationPages(pages: Options['navigateFallbacks']) {
+  const result = new Map<string, string>()
+
+  for (const [prefix, file] of Object.entries(pages ?? {})) {
+    const path = prefix.replace(/^\/|\/$/g, '')
+
+    if (!path || /[?#*]/.test(path)) {
+      throw new Error(`Invalid navigateFallbacks prefix: ${prefix}`)
+    }
+
+    const key = encodePath(path)
+
+    if (result.has(key)) {
+      throw new Error(`Duplicate navigateFallbacks prefix: ${prefix}`)
+    }
+
+    result.set(key, encodePath(file))
+  }
+
+  return result.size
+    ? [...result].toSorted(
+        ([a], [b]) => b.length - a.length || (a < b ? -1 : 1),
+      )
+    : undefined
 }

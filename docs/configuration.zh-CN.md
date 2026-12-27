@@ -28,6 +28,9 @@
 | `runtimeCaching.maxTotalSize`                          | 无上限                  | 限制运行时缓存的解码后正文总字节数，超限时按 LRU 顺序淘汰。                                                                       |
 | `rules[].cache`                                        | 沿用全局设置            | 对象为该规则启用独立的运行时缓存，`false` 禁用该规则的运行时缓存。详见[分规则缓存](./caching.zh-CN.md#分规则缓存)。               |
 | `runtimeCaching.includeOutsideScope`                   | `false`                 | 允许 `assets` 模式缓存作用域外的同源静态资源，仍受 `destinations` 限制                                                            |
+| `ignoreSearchParams`                                   | `[]`                    | 按参数名或前缀从[同源缓存键](./caching.zh-CN.md#查询参数与导航回退)移除指定查询参数。                                             |
+| `navigateFallbacks`                                    | `{}`                    | 将[路径前缀](./caching.zh-CN.md#查询参数与导航回退)映射到初始预缓存中的文件。                                                     |
+| `compression`                                          | `false`                 | 在报告中加入 [gzip 和 Brotli 体积估算](./cli-and-api.zh-CN.md#压缩体积估算)。                                                     |
 | `navigateFallback`                                     | 存在时使用 `index.html` | 断网时先匹配实际页面或目录首页，再使用指定文件。设为 `false` 关闭回退                                                             |
 | `navigateExclude`                                      | `[]`                    | 跳过指定路径及子路径的导航，例如 `['admin']`。排除文件还需配置 `precache.exclude`                                                 |
 | `update`                                               | `'prompt'`              | 等待用户确认或旧页面关闭。`'auto'` 安装后立即激活。对象形式支持主动检查、事件及自动刷新                                           |

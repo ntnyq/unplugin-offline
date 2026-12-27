@@ -247,6 +247,26 @@ export interface Options {
    */
   navigateFallback?: string | false
   /**
+   * Map deployment-relative path prefixes to initial precache files. The
+   * longest matching path wins.
+   *
+   * @default {}
+   */
+  navigateFallbacks?: Record<string, string>
+  /**
+   * Exact query names or prefixes ending in * to omit from same-origin cache
+   * keys.
+   *
+   * @default [ ]
+   */
+  ignoreSearchParams?: string[]
+  /**
+   * Estimate gzip and Brotli sizes of local outputs in build reports.
+   *
+   * @default false
+   */
+  compression?: boolean
+  /**
    * Path prefixes to skip for navigation handling, relative to the deployment
    * directory.
    *
@@ -415,6 +435,27 @@ export interface PrecacheEntry {
  * Analysis results for build logs and CI checks.
  */
 export interface OfflineReport {
+  /**
+   * Estimates for known local files when compression analysis is enabled.
+   */
+  compression?: {
+    /**
+     * Local files in the initial installation.
+     */
+    initial: CompressedSizes
+    /**
+     * All local files counted once per URL.
+     */
+    total: CompressedSizes
+    /**
+     * Complete route groups, including shared files.
+     */
+    routes: Record<string, CompressedSizes>
+    /**
+     * Individual local resources indexed by manifest URL.
+     */
+    files: Record<string, CompressedSizes>
+  }
   /**
    * Findings when static diagnostics are enabled.
    */
@@ -734,4 +775,18 @@ export interface BuildHooks {
    * Observe a thrown build or hook error before it propagates.
    */
   onError?: (error: unknown) => void | Promise<void>
+}
+
+/**
+ * Transfer size estimates in bytes, with each resource compressed separately.
+ */
+export interface CompressedSizes {
+  /**
+   * Gzip at the default compression level.
+   */
+  gzip: number
+  /**
+   * Brotli at quality level four.
+   */
+  brotli: number
 }

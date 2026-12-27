@@ -1,4 +1,5 @@
 import { legacyKey } from './history'
+import { navigationPage, runtimeRequest } from './keys'
 import { resolvePolicy, staticKey, entryByUrl } from './policy'
 import type { RequestPolicy } from './policy'
 import { partialResponse } from './range'
@@ -81,7 +82,7 @@ export function hitCount() {
  */
 async function cached(request: Request, policy: RequestPolicy) {
   if (OFFLINE_RUNTIME && policy.dynamic) {
-    const hit = await runtime?.read(policy.cacheIndex, request)
+    const hit = await runtime?.read(policy.cacheIndex, runtimeRequest(request))
 
     if (hit || !policy.navigate) {
       return hit
@@ -102,6 +103,9 @@ async function cached(request: Request, policy: RequestPolicy) {
  */
 async function unavailable(request: Request) {
   const file =
+    (OFFLINE_CUSTOM_REQUESTS && request.mode === 'navigate'
+      ? navigationPage(request)
+      : undefined) ??
     options.fallbacks[request.destination] ??
     (request.mode === 'navigate' && fallback)
   const response =
@@ -129,7 +133,7 @@ async function update(
   }
 
   if (OFFLINE_RUNTIME && policy.dynamic && runtimeResponse(request, response)) {
-    await runtime?.write(policy.cacheIndex, request, response)
+    await runtime?.write(policy.cacheIndex, runtimeRequest(request), response)
   } else if (policy.entry && policy.strategy === 'stale-while-revalidate') {
     if (!(await valid(policy.entry, response))) {
       throw new Error(`Precache integrity check failed: ${policy.entry.url}`)

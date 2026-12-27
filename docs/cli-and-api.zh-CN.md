@@ -109,3 +109,19 @@ await generateOffline('dist', {
 `beforeBuild` 接收排序后的输出路径。`transformManifest` 在筛选后、计算摘要前执行，从 `available` 中选择初始预缓存路径并返回。`available` 包含未命中 `include` 的文件，排除命中 `exclude` 的文件。生成器对结果去重、排序，检查必需文件和预算，单独解析路由分组。生成、报告和产物一致性检查应使用结果稳定的回调。
 
 `afterBuild` 在写入或比较文件前接收最终分析报告的副本。`onError` 接收分析、生成校验或回调抛出的错误。处理函数返回后继续抛出原错误。
+
+## 压缩体积估算
+
+在插件选项、Node.js API 或 CLI 的 JSON 配置中设置 `compression: true`。默认值为 `false`，关闭时跳过压缩计算。
+
+```js
+import { reportOffline } from 'unplugin-offline/core'
+
+const report = await reportOffline('dist', { compression: true })
+console.log(report.compression?.initial)
+console.table(report.compression?.files)
+```
+
+每组结果中的 `gzip` 和 `brotli` 均以字节为单位。生成器在注入注册脚本后逐个压缩本地文件，gzip 使用默认压缩级别，Brotli 使用质量级别 4。`initial` 表示初始预缓存，`routes` 按完整路由分组统计，`files` 按 URL 列出文件，`total` 汇总按 URL 去重的本地文件。缺少本地内容的额外资源不参与估算。共享文件计入所属的每个路由，在总计中只计算一次。
+
+CLI 摘要显示初始预缓存的压缩估算，JSON 和 HTML 报告包含明细。启用统计后 Worker 内容、缓存版本和原始体积预算保持不变。实际传输体积取决于服务器设置。

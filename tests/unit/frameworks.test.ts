@@ -8,6 +8,8 @@ import {
   checkForUpdate,
   getCacheEstimate,
   getStorageEstimate,
+  isStoragePersisted,
+  requestPersistentStorage,
   offlineActions,
 } from 'unplugin-offline/client'
 import { checkOffline } from 'unplugin-offline/core'
@@ -20,6 +22,8 @@ const actions = {
   activateUpdate,
   checkForUpdate,
   getStorageEstimate,
+  isStoragePersisted,
+  requestPersistentStorage,
   update: activateUpdate,
   checkUpdate: checkForUpdate,
   getCacheEstimate: getStorageEstimate,

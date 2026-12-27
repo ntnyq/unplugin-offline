@@ -109,3 +109,19 @@ await generateOffline('dist', {
 `beforeBuild` receives sorted output paths. `transformManifest` runs after filtering and before hashing. Return initial precache paths from `available`, which includes files outside `include` and omits excluded files. The generator deduplicates and sorts the result, applies required-file checks and budgets, and resolves route groups separately. Use deterministic callbacks for generation, reports and stale-output checks.
 
 `afterBuild` receives a copy of the final analysis before files are written or compared. `onError` observes errors thrown during analysis, generation checks or callbacks. The error propagates after the handler returns.
+
+## Compression estimates
+
+Enable `compression: true` in plugin options, the Node.js API or a CLI JSON configuration file. The default is `false` to avoid extra build work.
+
+```js
+import { reportOffline } from 'unplugin-offline/core'
+
+const report = await reportOffline('dist', { compression: true })
+console.log(report.compression?.initial)
+console.table(report.compression?.files)
+```
+
+Each size pair contains `gzip` and `brotli` bytes. The generator compresses each local file independently after registration injection, using the default gzip level and Brotli quality 4. The compression section contains `initial`, complete route groups in `routes`, individual URLs in `files`, and `total` across all unique local URLs. Additional resources without local bytes are omitted. Shared files count in each applicable route and only once in the total.
+
+The CLI summary displays initial estimates. JSON and HTML reports include the breakdown. Compression analysis leaves worker bytes, cache versions and original-size budgets unchanged. Actual transfer sizes depend on server settings.

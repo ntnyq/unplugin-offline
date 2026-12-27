@@ -155,6 +155,7 @@ ${table(
   ]),
 )}
 ${distribution(report, data)}
+${compressionTables(report.compression)}
 ${table('Budgets', ['Group', 'Limit', 'Used', 'Maximum', 'Usage'], budgets)}
 ${diff ? table(`Changes since ${escapeText(diff.previousVersion)}`, ['Previous B', 'Current B', 'Delta B', 'Download B', 'Reuse B', 'Added', 'Changed', 'Removed'], [[previous, totalSize, totalSize - previous, diff.downloadSize, diff.reusedSize, diff.added.length, diff.changed.length, diff.removed.length]]) : ''}
 ${resources(report, data)}
@@ -296,4 +297,30 @@ ${table(
   report.excluded.map(item => [item.file, item.reason]),
 )}
 `
+}
+
+/**
+ * @param sizes - Optional compressed byte estimates for local files.
+ * @returns Per-group estimates and per-file sizes with shared URLs counted once in the total.
+ */
+function compressionTables(sizes: OfflineReport['compression']) {
+  if (!sizes) {
+    return ''
+  }
+
+  const columns = ['Gzip B', 'Brotli B']
+  const rows = (items: typeof sizes.files) =>
+    Object.entries(items).map(([name, item]) => [name, item.gzip, item.brotli])
+
+  return (
+    table(
+      'Compressed local files',
+      ['Group', ...columns],
+      [
+        ['Initial', sizes.initial.gzip, sizes.initial.brotli],
+        ...rows(sizes.routes),
+        ['All unique files', sizes.total.gzip, sizes.total.brotli],
+      ],
+    ) + table('Compressed sizes', ['URL', ...columns], rows(sizes.files))
+  )
 }

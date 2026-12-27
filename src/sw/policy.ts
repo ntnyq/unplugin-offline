@@ -1,5 +1,6 @@
 import { manifestPath } from '../core/path'
 import type { PrecacheEntry } from '../types'
+import { cacheUrl } from './keys'
 import { scope } from './storage'
 
 /**
@@ -168,24 +169,43 @@ function defaultStrategy(
  *   ignoring build parameters.
  */
 function manifestEntry(request: Request, dynamicPage: boolean) {
-  const exact = entryByUrl.get(request.url)
+  const url = OFFLINE_CUSTOM_REQUESTS ? cacheUrl(request) : request.url
+  const exact = OFFLINE_CUSTOM_REQUESTS
+    ? matchUrl(request, url)
+    : entryByUrl.get(request.url)
 
-  if (exact || (dynamicPage && request.url.includes('?'))) {
+  if (exact || (dynamicPage && url.includes('?'))) {
     return exact
   }
 
-  const entry = entryByUrl.get(staticKey(request))
+  const entry = entryByUrl.get(staticKey(request, url))
 
   return entry?.additional === true ? undefined : entry
 }
 
 /**
+ * @param request - Same-origin manifest candidate, possibly outside the scope.
+ * @param url - Lookup URL after removing configured parameters.
+ * @returns Explicit manifest URLs take precedence over normalized aliases.
+ */
+export function matchUrl(request: Request, url = cacheUrl(request)) {
+  return (
+    entryByUrl.get(request.url) ??
+    (url !== request.url ? entryByUrl.get(url) : undefined)
+  )
+}
+
+/**
  * @param request - Local asset requested by a current or older page.
+ * @param raw - Normalized lookup URL shared with manifest matching.
  * @returns The build URL. Directory navigations use the index page and ordinary
  *   requests retain their query.
  */
-export function staticKey(request: Request) {
-  const url = new URL(request.url)
+export function staticKey(
+  request: Request,
+  raw = OFFLINE_CUSTOM_REQUESTS ? cacheUrl(request) : request.url,
+) {
+  const url = new URL(raw)
   const path = manifestPath(url.pathname, options.base)
   const key = url.origin + path
 
@@ -193,7 +213,7 @@ export function staticKey(request: Request) {
     return path.endsWith('/') ? `${key}index.html` : key
   }
 
-  return canIgnoreQuery(url, request.destination) ? key : request.url
+  return canIgnoreQuery(url, request.destination) ? key : raw
 }
 
 /**

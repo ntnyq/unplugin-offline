@@ -256,3 +256,25 @@ CDN 需要通过 CORS 允许站点读取响应。图片使用 `<img crossorigin=
 ## 离线请求队列
 
 仅对服务端支持幂等重试的匿名写入启用[请求队列](./client.zh-CN.md#请求队列)。队列依赖 IndexedDB 和 Web Locks。清理缓存时保留待发送请求。
+
+## 查询参数与导航回退
+
+```js
+const options = {
+  base: '/app/',
+  runtimeCaching: { navigations: true, maxEntries: 50 },
+  ignoreSearchParams: ['utm_*', 'gclid'],
+  navigateFallbacks: {
+    admin: 'admin.html',
+    'admin/users': 'users.html',
+  },
+  navigateFallback: 'index.html',
+  navigateExclude: ['admin/private'],
+}
+```
+
+`ignoreSearchParams` 按解码后的参数名区分大小写匹配。末尾的 `*` 表示前缀匹配，禁止单独使用 `*`。Service Worker 优先匹配清单中的完整 URL。同源缓存查找和运行时缓存写入会移除所有命中的参数，保留其余参数的顺序、重复值与编码。网络请求和跨域缓存键保留原始查询参数。静态资源仍沿用原有匹配规则。
+
+例如，`/app/catalog?lang=en&utm_source=email` 与 `/app/catalog?lang=en&gclid=42` 共用一个运行时缓存键，`lang=fr` 使用独立的键。启用 `diagnostics.requests` 后，可通过 `explainRequest(url)` 查看缓存键。仅忽略不影响内容和权限的参数，保留签名、用户标识、语言和版本参数。
+
+`navigateFallbacks` 将相对部署目录的路径前缀映射到初始预缓存中的文件，配置时填写未编码路径。导航失败且未命中缓存页面或目录首页时，按完整路径段选择最长匹配前缀。示例中，`/app/admin/users/42` 返回 `users.html`，`/app/admin/logs` 返回 `admin.html`，`/app/administrator` 返回 `index.html`。未匹配的路径依次使用 `fallbacks.document` 和 `navigateFallback`。`navigateFallback: false` 关闭默认回退页，保留显式路径映射。`navigateExclude` 指定的路径跳过导航处理。目标文件缺失或被排除时，生成操作会失败。

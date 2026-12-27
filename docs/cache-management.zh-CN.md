@@ -111,3 +111,28 @@ await removeRoute('guide')
 ---
 
 [注册与更新](./client.zh-CN.md) · [路由与运行时缓存](./caching.zh-CN.md)
+
+## 持久化存储
+
+使用 `isStoragePersisted()` 查询当前源的存储状态。用户主动保存离线内容时，可调用 `requestPersistentStorage()` 申请持久化。客户端不会自动申请权限。
+
+```js
+import {
+  isStoragePersisted,
+  requestPersistentStorage,
+} from 'unplugin-offline/client'
+
+const persisted = await isStoragePersisted()
+if (persisted === false) {
+  document
+    .querySelector('#keep-offline')
+    ?.addEventListener('click', async () => {
+      const granted = await requestPersistentStorage()
+      console.log(granted)
+    })
+}
+```
+
+两个方法均返回 Promise。布尔值表示当前状态或浏览器的授权结果。服务端渲染或浏览器缺少对应接口时返回 `undefined`，浏览器抛出的异常会使 Promise 拒绝。Vue 和 React 的 `useOffline()` 均提供这两个方法。
+
+持久化作用于整个源，包括 Cache Storage 和 IndexedDB，可降低存储空间紧张时数据被浏览器清除的风险。存储配额、显式缓存清理和用户主动删除仍然生效。

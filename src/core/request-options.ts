@@ -81,3 +81,21 @@ export function queueOptions(value?: RequestQueueOptions) {
     maxAge: ms,
   }
 }
+
+/**
+ * @param names - Query names or trailing wildcard prefixes.
+ * @returns Sorted rules without duplicates. Reject a wildcard that erases every key.
+ */
+export function searchNames(names?: string[]) {
+  if (!names || names.length === 0) {
+    return undefined
+  }
+
+  for (const name of names) {
+    if (!/^[^*?&#=\s]+\*?$/.test(name)) {
+      throw new Error(`Invalid ignoreSearchParams name: ${name}`)
+    }
+  }
+
+  return [...new Set(names)].toSorted()
+}

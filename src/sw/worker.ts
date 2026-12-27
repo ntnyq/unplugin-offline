@@ -14,7 +14,8 @@ import {
   stop,
 } from './download'
 import { activate, clearVersions } from './history'
-import { entryByUrl, resolvePolicy } from './policy'
+import { runtimeRequest } from './keys'
+import { entryByUrl, matchUrl, resolvePolicy } from './policy'
 import { singleRange } from './range'
 import { hitCount, respond, runtime, lookupEntry } from './responses'
 import {
@@ -46,7 +47,7 @@ function eligible(request: Request) {
     request.method === 'GET' &&
     request.url !== self.location.href &&
     (request.url.startsWith(self.registration.scope) ||
-      (OFFLINE_CUSTOM_REQUESTS && entryByUrl.has(request.url)) ||
+      (OFFLINE_CUSTOM_REQUESTS && matchUrl(request) !== undefined) ||
       (OFFLINE_RUNTIME && allowOutsideScope(request))) &&
     handlesRange(request)
   )
@@ -427,8 +428,10 @@ async function inspectPolicy(
 
   if (policy.dynamic) {
     result.cache = 'runtime'
-    result.cacheKey = request.url
-    result.hit = Boolean(await runtime?.read(policy.cacheIndex, request, true))
+    const key = runtimeRequest(request)
+
+    result.cacheKey = key.url
+    result.hit = Boolean(await runtime?.read(policy.cacheIndex, key, true))
   }
 
   // On a dynamic navigation miss the fetch handler also tries the static page.

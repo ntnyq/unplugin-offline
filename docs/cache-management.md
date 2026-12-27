@@ -113,3 +113,28 @@ await removeRoute('guide')
 ---
 
 [Registration and updates](./client.md) · [Routes and runtime caching](./caching.md)
+
+## Persistent storage
+
+Use `isStoragePersisted()` to check the current origin. Call `requestPersistentStorage()` from a user action such as saving content for offline use. The client never requests permission automatically.
+
+```js
+import {
+  isStoragePersisted,
+  requestPersistentStorage,
+} from 'unplugin-offline/client'
+
+const persisted = await isStoragePersisted()
+if (persisted === false) {
+  document
+    .querySelector('#keep-offline')
+    ?.addEventListener('click', async () => {
+      const granted = await requestPersistentStorage()
+      console.log(granted)
+    })
+}
+```
+
+Both methods return a promise. A boolean reports the current state or the browser's decision. Unsupported APIs and server rendering return `undefined`. Browser errors reject the promise. Vue and React expose both methods through `useOffline()`.
+
+Persistence applies to the entire origin, including Cache Storage and IndexedDB. It reduces the risk of eviction under storage pressure. Quota limits, explicit cache cleanup and user-initiated deletion still apply.

@@ -1,10 +1,5 @@
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
-// Both the build and test plugins compile the worker into a standalone script string.
-// oxlint-disable-next-line import/default
-import queueSource from '../sw/queue.ts?offline-queue'
-// oxlint-disable-next-line import/default
-import workerSource from '../sw/worker.ts?offline'
 import type {
   AdditionalAsset,
   Asset,
@@ -14,6 +9,7 @@ import type {
 } from '../types'
 import { addResources } from './additional'
 import { readChunks, routeChunks } from './chunks'
+import { compressionStats } from './compression'
 import { diagnose } from './diagnostics'
 import { syncRegistration, externalRegistration, REGISTER_FILE } from './html'
 import { requiredFiles, runBuild, transformSelection } from './lifecycle'
@@ -28,6 +24,7 @@ import {
 } from './outputs'
 import { compareReports, validate, printReport, routeStats } from './report'
 import { collectRoutes } from './routes'
+import { generateWorker, workerConfig } from './worker-source'
 
 /**
  * @param data - Raw output bytes or a serialized manifest.
@@ -132,7 +129,10 @@ async function compile(
   const { groups, links } = analysis
   const files = new Map<string, string>()
   const input = { assets, ...selection }
+  const compression =
+    options.compression === true ? compressionStats() : undefined
   const entryByFile = await collectEntries(input, groups, files, {
+    compression,
     config,
     injectRegister: options.injectRegister ?? true,
   })
@@ -142,14 +142,7 @@ async function compile(
     additional: precache.additional ?? [],
   })
 
-  if (options.previousReport) {
-    report.diff = compareReports(
-      options.previousReport,
-      report,
-      precache.incremental,
-    )
-  }
-
+  extendReport(report, options, precache.incremental, compression)
   report.missing = [...required]
   report.errors = validate(report, precache, config.base)
   Object.assign(
@@ -183,51 +176,6 @@ async function compile(
 }
 
 /**
- * @param payload - Final manifest and runtime settings.
- * @param options - Requested features and preset.
- * @param routes - Whether the build includes on-demand route groups.
- * @returns The precompiled script for the enabled features.
- */
-function generateWorker(
-  payload: ReturnType<typeof workerConfig>,
-  options: Options,
-  routes: boolean,
-) {
-  const config = payload.options
-
-  const source = workerSource({
-    runtime:
-      Boolean(config.runtimeCaching) ||
-      config.rules.some(rule => Boolean(rule.cache)),
-    retry: Boolean(config.retry),
-    routes,
-    incremental: config.incremental,
-    range: options.rangeRequests === true,
-    diagnostics: options.diagnostics?.requests === true,
-    custom: Boolean(
-      options.diagnostics?.requests === true ||
-      (options.preset === 'minimal' &&
-        config.strategy === 'stale-while-revalidate') ||
-      config.rules.length ||
-      config.scripts.length ||
-      payload.entries.some(entry => entry.additional),
-    ),
-    management: options.preset !== 'minimal' || routes,
-  })
-
-  return appendQueue(source, Boolean(config.requestQueue))
-}
-
-/**
- * @param source - Compiled service worker.
- * @param enabled - Whether the application opted into deferred writes.
- * @returns Worker with optional queue support.
- */
-function appendQueue(source: string, enabled: boolean) {
-  return enabled ? `${source}\n${queueSource}` : source
-}
-
-/**
  * @param name - Output path.
  * @param asset - File that passed the selection rules.
  * @param files - Output map that collects HTML changes.
@@ -240,6 +188,7 @@ async function createEntry(
   files: Map<string, string>,
   settings: {
     config: ResolvedOptions
+    compression: ReturnType<typeof compressionStats> | undefined
     injectRegister: NonNullable<Options['injectRegister']>
   },
 ) {
@@ -266,6 +215,8 @@ async function createEntry(
     size: Buffer.byteLength(body),
     revision: digest(body),
   }
+
+  settings.compression?.measure(entry.url, body)
 
   return entry
 }
@@ -373,44 +324,6 @@ function createReport(
       routeStats: routeStats(routes, entries),
       excluded: excluded.filter(item => !entryByFile.has(item.file)),
     },
-  }
-}
-
-/**
- * @param config - Validated service worker settings.
- * @param report - Build report kept in file name order.
- * @param precache - Precache priorities and incremental update settings.
- * @param fallback - Fallback page for offline navigation.
- * @returns The installation manifest in priority order and the runtime
- *   configuration.
- */
-function workerConfig(
-  config: ResolvedOptions,
-  report: OfflineReport,
-  precache: NonNullable<Options['precache']>,
-  fallback: string | false,
-) {
-  const priority = createMatcher(
-    precache.priority ?? ['**/*.html', '**/*.css', '**/*.js'],
-  )
-
-  const rank = (item: PrecacheEntry) =>
-    Number(
-      !item.additional &&
-        priority(decodeURIComponent(item.url.slice(config.base.length))),
-    )
-
-  return {
-    // The registration script already contains the page update settings. Only
-    // custom extensions may need these fields.
-    options: {
-      ...config,
-      update: config.scripts.length ? config.update : undefined,
-      incremental: precache.incremental !== false,
-    },
-    entries: report.entries.toSorted((a, b) => rank(b) - rank(a)),
-    routes: report.routes,
-    fallback,
   }
 }
 
@@ -557,4 +470,27 @@ async function collectEntries(
   }
 
   return entryByFile
+}
+
+/**
+ * @param report - Initial manifest and complete route groups.
+ * @param options - Optional comparison baseline.
+ * @param incremental - Whether unchanged files can be reused.
+ * @param compression - Measurements collected before releasing local file bytes.
+ */
+function extendReport(
+  report: OfflineReport,
+  options: Options,
+  incremental: boolean,
+  compression: ReturnType<typeof compressionStats> | undefined,
+) {
+  if (compression) {
+    Object.assign(report, { compression: compression.summary(report) })
+  }
+
+  if (options.previousReport) {
+    Object.assign(report, {
+      diff: compareReports(options.previousReport, report, incremental),
+    })
+  }
 }
